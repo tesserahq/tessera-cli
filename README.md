@@ -25,7 +25,16 @@ brew uninstall tessera
 
 Uninstalling the binary leaves your configuration and keyring sessions intact. Run `tessera auth logout --profile <name>` before uninstalling to remove a stored session for that profile. Repeat for other profiles as needed.
 
-The Homebrew package includes the [Tessera skill](skills/tessera/SKILL.md) at `$(brew --prefix tessera)/share/tessera/skills/tessera`. Copy that directory to your chosen Codex or Claude skill location if you want to install the agent guidance.
+The [Tessera skill](skills/tessera/SKILL.md) is embedded in the binary, so its guidance always matches the installed commands. Install or refresh it for your agents, and re-run after every upgrade:
+
+```sh
+tessera skills status --agent                    # compare installed copies with the bundled skill
+tessera skills install --target claude --agent   # ~/.claude/skills/tessera (or $CLAUDE_CONFIG_DIR/skills)
+tessera skills install --target codex --agent    # ~/.codex/skills/tessera (or $CODEX_HOME/skills)
+tessera skills install --dir .claude/skills --agent   # a project-level skills directory
+```
+
+An identical copy is left unchanged; an older Tessera skill is replaced atomically, so local edits to it are discarded. A symlink or unrelated directory named `tessera` is refused unless `--force`, which moves it aside to `tessera.backup-<timestamp>` instead of deleting it. If your skills directory is itself a symlink, results include `resolved_path`. Agents may need a restart to load the refreshed skill. The Homebrew package also keeps a copy at `$(brew --prefix tessera)/share/tessera/skills/tessera`.
 
 ## Build and verify
 
@@ -382,7 +391,7 @@ Writes validate input locally, read before updating, refuse no-ops, are sent onc
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.12.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references covers this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.13.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references covers this command tree. Install or refresh it with `tessera skills install` (see the Homebrew section); release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 ## Configure Looply connectivity
 
