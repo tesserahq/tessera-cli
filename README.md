@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8) alongside [issue #3](https://github.com/tesserahq/tessera-cli/issues/3): profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands documented below require building the current source or a later release. Permission writes and Sendly are later slices. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and `custos roles permissions add` documented below require building the current source or a later release. Sendly is a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -109,7 +109,7 @@ Help and version work without a configured profile, network, or keychain. Use `-
 ./bin/tessera custos permissions show <permission-uuid> --profile staging --agent
 ```
 
-Role selectors are exact UUIDs or stable identifiers, resolved by Custos. Display names are not searched or guessed. Permissions use UUIDs observed in service results. These definitions are **global**; reading them does not establish a subject's effective project access. Permission writes belong to #4 and are not implemented here.
+Role selectors are exact UUIDs or stable identifiers, resolved by Custos. Display names are not searched or guessed. Permissions use UUIDs observed in service results. These definitions are **global**; reading them does not establish a subject's effective project access. Adding a permission is covered in the next section.
 
 List flags are `--page` (default 1), `--size` (default 50, maximum 100), `--all`, and `--max-items` (default 1000, maximum 100000). Permission lists additionally accept `--query`, sent as backend `q`. Every result retains backend `total`, `page`, `size`, and `pages` under `meta.pagination`, with the counters from each fetched response, `returned`, `start_page`, `complete`, `truncated`, and `consistent_totals`. Check these values before treating results as an inventory. `--all` starts at `--page` and stops at the item cap or the last page. Later-page failures emit a failure with earlier `partial_data`, the observed page metadata, and `failed_page`; stdout remains empty. Pagination is not a transactional snapshot if the service changes during traversal.
 
@@ -160,6 +160,32 @@ Node discovery preserves the backend's non-paginated wrapper: `data:{"items":[..
 
 See [issue #8 verification and deployment inputs](docs/acceptance/issue-8.md).
 
+## Add a permission to a role
+
+```sh
+./bin/tessera custos roles permissions add <role-uuid> --object orcha.workflow --action read --profile staging --agent
+echo '{"object":"orcha.workflow","action":"read"}' | ./bin/tessera custos roles permissions add <role-uuid> --file - --profile staging --agent
+```
+
+Input is either both `--object` and `--action`, or exactly one JSON object `{"object":"...","action":"..."}` through `--file <path>` or `--file -`. Mixed sources, unknown/null/missing fields, empty values, surrounding whitespace, control characters, `--fields`, `--project`, and `--domain` fail with exit 1 before credentials are loaded or any request is sent.
+
+The command makes exactly three requests and no others:
+
+1. `GET /roles/<selector>` resolves the existing role by UUID or stable identifier. A missing role fails with exit 2 and is never created.
+2. `POST /roles/<resolved-uuid>/permissions` with only `{"object","action"}`, sent once and never retried.
+3. `GET /permissions/<created-id>` reads the result back and compares `id`, `role_id`, `object`, and `action`.
+
+Success returns the read-back `permission`, the resolved `role`, `created:true`, `persistence_verified:true`, and `authorization_verified:null`. Permission definitions are global. A saved permission does not establish that any user has access in any project or domain. This command never synchronizes policies, changes memberships, or checks authorization. Those are separate, explicit operations planned for #6 and #7. Custos itself attempts a best-effort global policy insertion on create; the CLI does not rely on or report it.
+
+Failures carry `error.meta.outcome`, `mutation_attempted`, `retried:false`, `persistence_verified:false`, and a read-only `reconciliation_command` argv:
+
+- `not_attempted`: rejected before the write (validation, authentication, missing or forbidden role lookup).
+- `rejected`: Custos refused the write. HTTP 400 (exit 1) usually means the role already has this object/action. A duplicate is never treated as success or upserted. 401/403/404/422/429 keep their usual exit codes.
+- `uncertain`: timeout, cancellation, 5xx, or an unreadable 2xx response. The permission may or may not exist. Run the reconciliation command before deciding to retry.
+- `created_unverified` / `created_mismatch` (exit 8, `verification_failed`): the permission was created and its ID and record are preserved in `error.meta`, but read-back failed or disagreed (`error.meta.mismatches`). Do not repeat the add.
+
+**Grants and identifiers.** Custos RBAC derives the checked resource from the URL. `GET /roles/<uuid>` requires `custos.role` read, but `GET /roles/<identifier>` is checked as `custos.<identifier>` read, so identifier selectors commonly return 403. Prefer role UUIDs from `custos roles list`. The CLI adds that hint on a forbidden identifier lookup. The write also requires `custos.permission` create, and read-back requires `custos.permission` read, all in the global (`*`) domain.
+
 ## Output contract
 
 Results use JSON envelopes by default; `--json` explicitly selects that same format. `--agent` additionally guarantees no prompts or browser launch. Success/help/version go to stdout:
@@ -186,12 +212,12 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 | 5 | Rate limit |
 | 6 | Transport/timeout/cancellation |
 | 7 | API/unexpected response |
-| 8 | Failed/partial operation (reserved for later write slices) |
+| 8 | Failed/partial operation; for permission add, created but not verified |
 
 ## Agent guidance and acceptance
 
-The initial versioned [Tessera skill](skills/tessera/SKILL.md) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.3.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
-[Issue #3 acceptance evidence and live checklist](docs/acceptance/issue-3.md) distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
+[Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 
 Maintainers: see [release and Homebrew publishing](docs/releases/README.md).
