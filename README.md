@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. This implementation covers [issue #3](https://github.com/tesserahq/tessera-cli/issues/3): profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8) alongside [issue #3](https://github.com/tesserahq/tessera-cli/issues/3): profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. Permission writes, Orcha, and Sendly are later slices. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands documented below require building the current source or a later release. Permission writes and Sendly are later slices. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -76,7 +76,7 @@ Global configuration is `$TESSERA_CONFIG` or `<os.UserConfigDir()>/tessera/confi
 
 Resolution order is built-in defaults, global configuration, `.tessera.json` in the current directory, environment, then flags. `--profile` overrides `TESSERA_PROFILE`. Local configuration can contain only `profile` and `default_project`; unknown keys fail, so a repository cannot silently redirect stored credentials. A local file may select only an already configured profile. The optional default project is retained as configuration for later slices; current Custos definition reads remain global and reject `--project`/`--domain`.
 
-Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
+Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
 
 ## Authenticate
 
@@ -88,7 +88,7 @@ In an interactive terminal:
 ./bin/tessera auth logout --profile staging --agent
 ```
 
-Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. These commands currently accept only `--service custos` (the default).
+Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. These commands accept `--service custos` (the default) or `--service orcha`; they select the corresponding endpoint/audience binding.
 
 Agents reuse the stored session or receive `TESSERA_TOKEN` through their environment. A supplied bearer token takes precedence for that invocation, never touches the keyring, and is never persisted. Do not put credentials in command arguments or committed files. JWT expiry, issuer, and audience are inspected locally to reject obvious mismatches; the service verifies signatures and authorization. Opaque tokens are passed to the service for validation. Supplied expired tokens cannot be refreshed. Stored sessions refresh when enabled and nearing expiry; there is no anonymous fallback or explicit Identies call.
 
@@ -116,6 +116,49 @@ List flags are `--page` (default 1), `--size` (default 50, maximum 100), `--all`
 `--fields id,identifier` selects supported top-level entity fields, keeping the complete envelope and metadata. No expressions or arbitrary JSON evaluation are supported. Invalid/duplicate fields fail before authentication or HTTP requests. All HTTP calls have `--timeout` (default 30s, greater than zero, maximum 5m). This slice makes no automatic retries, including on 429; honor `retry_after` before another invocation. Redirects are refused, including same-origin redirects. Configure the final endpoint explicitly.
 
 Doctor separately reports configuration, unauthenticated `GET /readyz`, local authentication/token refresh, and authenticated `GET /roles/?page=1&size=1`. It never seeds roles, synchronizes policies, changes memberships, sends email, or executes workflows.
+
+## Inspect Orcha workflows and history
+
+Orcha reads use explicit `orcha_url` and `orcha_audience` profile fields. They can be added alongside the existing Custos pair, or used in an Orcha-only profile. The shared `issuer`, public `client_id`, `callback_url`, `refresh`, and loopback settings still apply. At least one complete service URL/audience pair is required; partially configured pairs fail validation. No audience is inferred, including when both services use the same audience.
+
+For example, an Orcha-only profile file has this shape:
+
+```json
+{
+  "issuer": "https://your-auth0-tenant.example/",
+  "client_id": "approved-native-public-client-id",
+  "orcha_audience": "approved-orcha-api-audience",
+  "orcha_url": "https://orcha.staging.example",
+  "callback_url": "http://127.0.0.1:8484/callback",
+  "refresh": false,
+  "allow_loopback_http": false
+}
+```
+
+`config profiles set` replaces that named profile, so include its Custos settings too when adding Orcha to an existing profile. `TESSERA_ORCHA_URL` and `TESSERA_ORCHA_AUDIENCE` are explicit environment overrides; `.tessera.json` cannot redirect service destinations. Connection sources are visible in `config profiles show`.
+
+```sh
+./bin/tessera config profiles set staging --file profile.json
+./bin/tessera auth login --service orcha --profile staging
+./bin/tessera auth status --service orcha --profile staging --agent
+./bin/tessera doctor --service orcha --profile staging --agent
+./bin/tessera orcha workflows list --profile staging --agent
+./bin/tessera orcha workflows show <workflow-uuid> --profile staging --agent
+./bin/tessera orcha workflows executions list <workflow-uuid> --profile staging --agent
+./bin/tessera orcha nodes categories list --profile staging --agent
+```
+
+Existing Custos sessions keep their original binding. Orcha uses its selected endpoint/audience binding; log in separately for Orcha even if its audience matches Custos. `TESSERA_TOKEN` still overrides the selected service session without persistence and must have the intended audience. `auth logout --service orcha` clears only that binding.
+
+Workflow and node operations are **global** and reject `--project`/`--domain`. Workflow selectors must be exact UUIDs, not names. Show includes active-version nodes in the server's order, preserving node parameters and nullable fields. Use `--fields` for supported top-level workflow/history fields while keeping envelope metadata.
+
+Workflow and execution-history lists use the same page/size and bounded `--all --max-items` contract as Custos. Execution history preserves the server's newest-first order and all record result/error fields. A recorded failed execution is a successful read (exit 0), and empty history is `data:[]`. These commands never execute or rerun a workflow.
+
+Node discovery preserves the backend's non-paginated wrapper: `data:{"items":[...]}`. Categories include their node kinds and metadata such as version, properties, defaults, and credential requirements. No pagination counters or page/all flags are invented for this route.
+
+`doctor --service orcha` checks `/readyz` without a token and then an authenticated workflow list with `page=1&size=1`; it reports readiness, local authentication, and authorization/read failures separately. It never writes, executes, or reruns anything. Workflow editing and execution belong to #9/#10 and are not implemented here.
+
+See [issue #8 verification and deployment inputs](docs/acceptance/issue-8.md).
 
 ## Output contract
 
@@ -147,7 +190,7 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 
 ## Agent guidance and acceptance
 
-The initial versioned [Tessera skill](skills/tessera/SKILL.md) and [Custos read reference](skills/tessera/references/custos.md) cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The initial versioned [Tessera skill](skills/tessera/SKILL.md) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3 acceptance evidence and live checklist](docs/acceptance/issue-3.md) distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 

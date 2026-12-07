@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -127,7 +128,7 @@ func (a *app) root() *cobra.Command {
 	root.AddCommand(command("version", "Show CLI version", "none", "none", "tessera version --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		return a.success(map[string]string{"version": a.o.Version}, "cli", "", "none", nil)
 	}))
-	root.AddCommand(a.configCommands(), a.authCommands(), a.custosCommands(), a.doctorCommand())
+	root.AddCommand(a.configCommands(), a.authCommands(), a.custosCommands(), a.orchaCommands(), a.doctorCommand())
 	root.SetHelpCommand(command("help [command]", "Show offline help for an exact command path", "none", "none", "tessera help custos roles list --agent", cobra.ArbitraryArgs, func(_ *cobra.Command, args []string) error {
 		target, remaining, err := root.Find(args)
 		if err != nil || len(remaining) > 0 {
@@ -141,7 +142,7 @@ func (a *app) resolve() (config.Resolved, error) {
 	return config.Resolve(a.o.ConfigPath, a.o.LocalPath, a.profile, a.o.Getenv)
 }
 func (a *app) client(ctx context.Context) (custos.Client, config.Resolved, error) {
-	p, e := a.resolve()
+	p, e := a.resolveService("custos")
 	if e != nil {
 		return custos.Client{}, p, e
 	}
@@ -196,7 +197,7 @@ func (a *app) configCommands() *cobra.Command {
 	})
 	set.Flags().StringVar(&file, "file", "", "Required profile JSON file or - for stdin")
 	set.Annotations["input_format"] = "one profile JSON object from --file <path> or --file -"
-	set.Long = "Required JSON fields: issuer, client_id, custos_audience, custos_url, callback_url. Optional fields: refresh (bool), allow_loopback_http (bool), default_project (string). Unknown fields are rejected."
+	set.Long = "Required JSON fields: issuer, client_id, callback_url and at least one service URL/audience pair (custos_url/custos_audience or orcha_url/orcha_audience). Optional fields: refresh (bool), allow_loopback_http (bool), default_project (string). Unknown fields are rejected."
 	profiles.AddCommand(set)
 	profiles.AddCommand(command("show", "Show the resolved non-secret profile and value sources", "local", "read-only", "tessera config profiles show --profile staging --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		p, e := a.resolve()
@@ -222,13 +223,8 @@ func (a *app) configCommands() *cobra.Command {
 func (a *app) authCommands() *cobra.Command {
 	root := group("auth", "Manage a local Auth0 session")
 	var service string
-	root.PersistentFlags().StringVar(&service, "service", "custos", "Audience/service (currently custos)")
-	check := func() (config.Resolved, error) {
-		if service != "custos" {
-			return config.Resolved{}, output.Fail(1, "validation", "Only the Custos audience is implemented in this slice.", "")
-		}
-		return a.resolve()
-	}
+	root.PersistentFlags().StringVar(&service, "service", "custos", "Audience/service (custos or orcha)")
+	check := func() (config.Resolved, error) { return a.resolveService(service) }
 	var loginTimeout time.Duration
 	login := command("login", "Log in interactively with Auth0 PKCE", "local", "opens browser and stores credentials in OS keyring", "tessera auth login --profile staging", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
 		if a.agent || !a.o.IsInteractive() {
@@ -246,7 +242,7 @@ func (a *app) authCommands() *cobra.Command {
 		if e = a.manager.Login(ctx, p); e != nil {
 			return e
 		}
-		return a.success(map[string]any{"logged_in": true, "source": "keyring", "authorization_verified": false}, "auth", p.Name, "local", nil)
+		return a.success(map[string]any{"logged_in": true, "source": "keyring", "authorization_verified": false}, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	})
 	login.Flags().DurationVar(&loginTimeout, "login-timeout", 2*time.Minute, "Maximum browser/callback wait (at most 10m)")
 	root.AddCommand(login)
@@ -259,7 +255,7 @@ func (a *app) authCommands() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		return a.success(s, "auth", p.Name, "local", nil)
+		return a.success(s, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	}))
 	root.AddCommand(command("logout", "Remove this profile/audience's stored credentials", "local", "deletes local keyring session", "tessera auth logout --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		p, e := check()
@@ -269,7 +265,7 @@ func (a *app) authCommands() *cobra.Command {
 		if e = a.manager.Logout(p); e != nil {
 			return e
 		}
-		return a.success(map[string]any{"logged_out": true, "notice": "Clears local credentials only; does not revoke supplied tokens, log out other applications, or end service-side sessions."}, "auth", p.Name, "local", nil)
+		return a.success(map[string]any{"logged_out": true, "notice": "Clears local credentials only; does not revoke supplied tokens, log out other applications, or end service-side sessions."}, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	}))
 	return root
 }
@@ -357,58 +353,6 @@ func (a *app) custosCommands() *cobra.Command {
 	}
 	return root
 }
-func (a *app) doctorCommand() *cobra.Command {
-	var service string
-	c := command("doctor", "Check readiness and a harmless authenticated Custos read separately", "global", "read-only", "tessera doctor --service custos --agent", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
-		if service != "custos" {
-			return output.Fail(1, "validation", "Only --service custos is supported.", "")
-		}
-		p, e := a.resolve()
-		if e != nil {
-			original := output.AsError(e)
-			err := *original
-			err.Meta = map[string]any{"checks": map[string]any{
-				"configuration":      map[string]any{"ok": false, "error": original},
-				"readiness":          map[string]any{"ok": false, "skipped": true},
-				"authentication":     map[string]any{"ok": false, "skipped": true},
-				"authenticated_read": map[string]any{"ok": false, "skipped": true},
-			}, "service": "custos"}
-			return &err
-		}
-		checks := map[string]any{"configuration": map[string]any{"ok": true}}
-		client := custos.Client{HTTP: transport.Client(a.o.HTTP, a.timeout), BaseURL: p.CustosURL}
-		var failed error
-		record := func(name string, e error) {
-			if e != nil {
-				checks[name] = map[string]any{"ok": false, "error": output.AsError(e)}
-				if failed == nil {
-					failed = e
-				}
-			} else {
-				checks[name] = map[string]any{"ok": true}
-			}
-		}
-		record("readiness", client.Ready(c.Context()))
-		token, e := a.manager.Token(c.Context(), p, a.o.Getenv("TESSERA_TOKEN"))
-		record("authentication", e)
-		if e == nil {
-			client.Token = token
-			_, _, e = client.Roles(c.Context(), custos.ListOptions{Page: 1, Size: 1, MaxItems: 1})
-			record("authenticated_read", e)
-		} else {
-			checks["authenticated_read"] = map[string]any{"ok": false, "skipped": true}
-		}
-		if failed != nil {
-			original := output.AsError(failed)
-			err := *original
-			err.Meta = map[string]any{"checks": checks, "service": "custos", "profile": p.Name}
-			return &err
-		}
-		return a.success(checks, "custos", p.Name, "global", nil)
-	})
-	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos)")
-	return c
-}
 func validateFields(fields, allowed string) error {
 	if fields == "" {
 		return nil
@@ -434,7 +378,9 @@ func filter(data any, fields string) any {
 	}
 	raw, _ := json.Marshal(data)
 	var v any
-	_ = json.Unmarshal(raw, &v)
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	_ = decoder.Decode(&v)
 	project := func(x any) any {
 		m, ok := x.(map[string]any)
 		if !ok {
@@ -478,4 +424,12 @@ func helpInfo(c *cobra.Command) map[string]any {
 	}
 	scope, effect := c.Annotations["scope"], c.Annotations["effect"]
 	return map[string]any{"command": c.CommandPath(), "usage": c.UseLine(), "description": c.Short, "details": c.Long, "inputs": c.Use, "arguments": arguments, "input_format": c.Annotations["input_format"], "scope": scope, "effect": effect, "mutates": effect != "read-only" && effect != "none", "examples": strings.Split(c.Example, "\n"), "flags": flags, "allowed_fields": c.Annotations["fields"], "subcommands": children}
+}
+
+func (a *app) resolveService(service string) (config.Resolved, error) {
+	p, err := a.resolve()
+	if err != nil {
+		return p, err
+	}
+	return p.ForService(service)
 }
