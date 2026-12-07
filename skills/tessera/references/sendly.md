@@ -1,8 +1,10 @@
-# Sendly inspection and preview
+# Sendly content and preview
 
 Use `tessera --help --agent` to discover current commands. Sendly requires explicit `sendly_url` and `sendly_audience` in the selected profile, or `TESSERA_SENDLY_URL` and `TESSERA_SENDLY_AUDIENCE`; it does not infer a URL/audience from another service. Authenticate with `tessera auth login --service sendly --profile <name>` or use a supplied token for that audience. Never print or store tokens yourself.
 
 Template, layout, tag, and render routes are global and reject project/domain selectors. Preview reads a layout and uses its global read grant. `doctor --service sendly` checks readiness separately from an authenticated template list; readiness does not prove grants.
+
+Content create/update/delete commands are global. Create and update read one JSON object from `--file <path>` or `--file -`; updates use PATCH and preserve omitted fields. Explicit `null` clears nullable values such as `name`, `tags`, or a template's `layout_id`. The service normalizes aliases and tags. Delete requires `--yes`. Writes are verified by reading the record back; a verification error means the write may already have succeeded, so inspect the record before trying again. These commands do not send email.
 
 ```sh
 tessera sendly templates list --tag transactional --tag welcome --profile staging --agent
@@ -10,6 +12,12 @@ tessera sendly templates show <template-uuid> --profile staging --agent
 tessera sendly templates tags list --profile staging --agent
 tessera sendly layouts list --profile staging --agent
 tessera sendly layouts show <layout-uuid> --profile staging --agent
+tessera sendly templates create --file welcome.json --profile staging --agent
+tessera sendly templates update <template-uuid> --file edits.json --profile staging --agent
+tessera sendly templates delete <template-uuid> --yes --profile staging --agent
+tessera sendly layouts create --file standard.json --profile staging --agent
+tessera sendly layouts update <layout-uuid> --file edits.json --profile staging --agent
+tessera sendly layouts delete <layout-uuid> --yes --profile staging --agent
 tessera sendly render --file preview.json --profile staging --agent
 tessera doctor --service sendly --profile staging --agent
 ```
