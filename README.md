@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-The `0.1.0-beta.2` preview includes every command documented below: Custos, Orcha, Sendly, and Modela ([release notes](docs/releases/v0.1.0-beta.2.md)). Real service use requires your approved connection settings and existing grants; see profile setup below. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+The `0.1.0-beta.2` preview includes the documented Custos, Orcha, Sendly, and Modela commands ([release notes](docs/releases/v0.1.0-beta.2.md)). Current source also supports Looply profile configuration, audience-specific login, and read-only diagnostics; Looply resource commands are not included. Real service use requires your approved connection settings and existing grants; see profile setup below. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -76,7 +76,7 @@ Global configuration is `$TESSERA_CONFIG` or `<os.UserConfigDir()>/tessera/confi
 
 Resolution order is built-in defaults, global configuration, `.tessera.json` in the current directory, environment, then flags. `--profile` overrides `TESSERA_PROFILE`. Local configuration can contain only `profile` and `default_project`; unknown keys fail, so a repository cannot silently redirect stored credentials. A local file may select only an already configured profile. The optional default project is retained as configuration for later slices; current Custos definition reads remain global and reject `--project`/`--domain`.
 
-Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, `TESSERA_MODELA_URL`, `TESSERA_MODELA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
+Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, `TESSERA_MODELA_URL`, `TESSERA_MODELA_AUDIENCE`, `TESSERA_LOOPLY_URL`, `TESSERA_LOOPLY_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and service destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
 
 ## Authenticate
 
@@ -382,7 +382,19 @@ Writes validate input locally, read before updating, refuse no-ops, are sent onc
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.11.0) with [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.12.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references covers this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+
+## Configure Looply connectivity
+
+Looply profiles use an explicit `looply_url` and `looply_audience` pair, or `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Add both fields to the existing profile JSON before saving it with `tessera config profiles set`; that command replaces the named profile, so keep its existing Custos/Orcha/Sendly/Modela values too. Looply authentication has a separate audience-bound session.
+
+```sh
+tessera auth login --service looply --profile linden
+tessera auth status --service looply --profile linden --agent
+tessera doctor --service looply --profile linden --agent
+```
+
+`doctor` checks public readiness and an authenticated, read-only contact-type metadata route. This adds connection and diagnostics support only; it does not add Looply contact, campaign, or list commands.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 
