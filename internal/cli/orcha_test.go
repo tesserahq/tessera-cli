@@ -511,3 +511,26 @@ func TestOrchaUnknownWorkflowDoesNotResolveOrExecute(t *testing.T) {
 		t.Fatal("unknown workflow triggered extra requests")
 	}
 }
+
+func TestOrchaFieldFilteringPreservesLargeJSONNumbers(t *testing.T) {
+	// Workflow parameters and historical results are arbitrary JSON, so filtering
+	// must not round their integers through float64.
+	const large = "9007199254740993"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/executions") {
+			orchaPage(w, r, 1, strings.Replace(executionJSON, `"node_results":[]`, `"counter":`+large, 1))
+			return
+		}
+		fmt.Fprint(w, strings.Replace(workflowShowJSON, `"parameters":null`, `"parameters":{"counter":`+large+`}`, 1))
+	}))
+	defer srv.Close()
+	h := orchaSetup(t, srv.URL)
+	requireCode(t, h, 0, "orcha", "workflows", "show", workflowID, "--fields", "nodes", "--agent")
+	if !strings.Contains(h.out.String(), large) {
+		t.Fatal("workflow number was rounded during filtering")
+	}
+	requireCode(t, h, 0, "orcha", "workflows", "executions", "list", workflowID, "--fields", "result", "--agent")
+	if !strings.Contains(h.out.String(), large) {
+		t.Fatal("execution result number was rounded during filtering")
+	}
+}

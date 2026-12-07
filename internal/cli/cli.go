@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -377,7 +378,9 @@ func filter(data any, fields string) any {
 	}
 	raw, _ := json.Marshal(data)
 	var v any
-	_ = json.Unmarshal(raw, &v)
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	_ = decoder.Decode(&v)
 	project := func(x any) any {
 		m, ok := x.(map[string]any)
 		if !ok {
