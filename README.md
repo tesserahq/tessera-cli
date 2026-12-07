@@ -1,0 +1,153 @@
+# Tessera CLI
+
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. This implementation covers [issue #3](https://github.com/tesserahq/tessera-cli/issues/3): profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+
+## Install with Homebrew
+
+Install the current early preview without a Go compiler:
+
+```sh
+brew install tesserahq/tap/tessera
+tessera version --agent
+tessera --help --agent
+```
+
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. Permission writes, Orcha, and Sendly are later slices. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+
+To update or remove the CLI:
+
+```sh
+brew update
+brew upgrade tessera
+brew uninstall tessera
+```
+
+Uninstalling the binary leaves your configuration and keyring sessions intact. Run `tessera auth logout --profile <name>` before uninstalling to remove a stored session for that profile. Repeat for other profiles as needed.
+
+The Homebrew package includes the [Tessera skill](skills/tessera/SKILL.md) at `$(brew --prefix tessera)/share/tessera/skills/tessera`. Copy that directory to your chosen Codex or Claude skill location if you want to install the agent guidance.
+
+## Build and verify
+
+Use **Go 1.27.4**, pinned in `go.mod` ([official downloads](https://go.dev/dl/)). No Tessera services, Auth0 tenant, developer keychain, or real credentials are needed for tests.
+
+```sh
+go build -o bin/tessera ./cmd/tessera
+go vet ./...
+go test ./...
+go test -race ./...
+./bin/tessera version --agent
+```
+
+Ensure `go version` and `go env GOROOT` refer to the same installation. If an inherited `GOROOT` points to an old Go installation, unset it before using the pinned toolchain. A network-restricted Go proxy may require an operator-approved toolchain installation from the official downloads. Version metadata can be set with `go build -ldflags '-X main.version=0.1.0' -o bin/tessera ./cmd/tessera`.
+
+## Configure a profile
+
+Obtain approved connection settings from the operator responsible for [#2](https://github.com/tesserahq/tessera-cli/issues/2). Create a non-secret `profile.json` with this shape, replacing the example values:
+
+```json
+{
+  "issuer": "https://your-auth0-tenant.example/",
+  "client_id": "approved-native-public-client-id",
+  "custos_audience": "approved-custos-api-audience",
+  "custos_url": "https://custos.staging.example",
+  "callback_url": "http://127.0.0.1:8484/callback",
+  "refresh": false,
+  "allow_loopback_http": false
+}
+```
+
+```sh
+./bin/tessera config profiles set staging --file profile.json
+./bin/tessera config profiles list --agent
+./bin/tessera config profiles show --profile staging --agent
+```
+
+`set` validates one JSON object, rejects unknown fields, and saves it atomically in the global configuration. `--file -` reads from stdin. The first saved profile becomes the default. Profiles contain no tokens or client secrets. Register the exact loopback callback with Auth0; `:0` may be used only when the tenant permits dynamic loopback ports. Set `refresh:true` only after the tenant's refresh/offline-access policy is confirmed. Refresh tokens, including rotated tokens, remain in the OS keyring.
+
+Global configuration is `$TESSERA_CONFIG` or `<os.UserConfigDir()>/tessera/config.json` (`~/Library/Application Support/tessera/config.json` on macOS, `$XDG_CONFIG_HOME/tessera/config.json` on Linux when set). Its shape is:
+
+```json
+{
+  "default_profile": "staging",
+  "profiles": { "staging": { "issuer": "...", "client_id": "...", "custos_audience": "...", "custos_url": "...", "callback_url": "...", "refresh": false, "allow_loopback_http": false } }
+}
+```
+
+Resolution order is built-in defaults, global configuration, `.tessera.json` in the current directory, environment, then flags. `--profile` overrides `TESSERA_PROFILE`. Local configuration can contain only `profile` and `default_project`; unknown keys fail, so a repository cannot silently redirect stored credentials. A local file may select only an already configured profile. The optional default project is retained as configuration for later slices; current Custos definition reads remain global and reject `--project`/`--domain`.
+
+Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
+
+## Authenticate
+
+In an interactive terminal:
+
+```sh
+./bin/tessera auth login --profile staging
+./bin/tessera auth status --profile staging --agent
+./bin/tessera auth logout --profile staging --agent
+```
+
+Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. These commands currently accept only `--service custos` (the default).
+
+Agents reuse the stored session or receive `TESSERA_TOKEN` through their environment. A supplied bearer token takes precedence for that invocation, never touches the keyring, and is never persisted. Do not put credentials in command arguments or committed files. JWT expiry, issuer, and audience are inspected locally to reject obvious mismatches; the service verifies signatures and authorization. Opaque tokens are passed to the service for validation. Supplied expired tokens cannot be refreshed. Stored sessions refresh when enabled and nearing expiry; there is no anonymous fallback or explicit Identies call.
+
+Credential storage uses macOS Keychain or the OS keyring supported by `go-keyring` (Secret Service on Linux). When unavailable, use supplied-token mode or unlock/configure the keyring; the CLI has no plaintext credential fallback. Status reports local metadata without refreshing or claiming authorization. Logout deletes only this profile/audience/destination's stored session; it does not revoke supplied tokens, log out other applications, or end service-side sessions.
+
+## Discover and read Custos
+
+Help and version work without a configured profile, network, or keychain. Use `--help --agent` at any command level for JSON metadata with inputs, flags, effects, scope, allowed output fields, examples, and child commands.
+
+```sh
+./bin/tessera --help --agent
+./bin/tessera custos roles permissions list --help --agent
+./bin/tessera doctor --service custos --profile staging --agent
+./bin/tessera custos roles list --profile staging --agent
+./bin/tessera custos roles show custos-admin --profile staging --agent
+./bin/tessera custos roles permissions list custos-admin --profile staging --agent
+./bin/tessera custos permissions list --query orcha.workflow --profile staging --agent
+./bin/tessera custos permissions show <permission-uuid> --profile staging --agent
+```
+
+Role selectors are exact UUIDs or stable identifiers, resolved by Custos. Display names are not searched or guessed. Permissions use UUIDs observed in service results. These definitions are **global**; reading them does not establish a subject's effective project access. Permission writes belong to #4 and are not implemented here.
+
+List flags are `--page` (default 1), `--size` (default 50, maximum 100), `--all`, and `--max-items` (default 1000, maximum 100000). Permission lists additionally accept `--query`, sent as backend `q`. Every result retains backend `total`, `page`, `size`, and `pages` under `meta.pagination`, with the counters from each fetched response, `returned`, `start_page`, `complete`, `truncated`, and `consistent_totals`. Check these values before treating results as an inventory. `--all` starts at `--page` and stops at the item cap or the last page. Later-page failures emit a failure with earlier `partial_data`, the observed page metadata, and `failed_page`; stdout remains empty. Pagination is not a transactional snapshot if the service changes during traversal.
+
+`--fields id,identifier` selects supported top-level entity fields, keeping the complete envelope and metadata. No expressions or arbitrary JSON evaluation are supported. Invalid/duplicate fields fail before authentication or HTTP requests. All HTTP calls have `--timeout` (default 30s, greater than zero, maximum 5m). This slice makes no automatic retries, including on 429; honor `retry_after` before another invocation. Redirects are refused, including same-origin redirects. Configure the final endpoint explicitly.
+
+Doctor separately reports configuration, unauthenticated `GET /readyz`, local authentication/token refresh, and authenticated `GET /roles/?page=1&size=1`. It never seeds roles, synchronizes policies, changes memberships, sends email, or executes workflows.
+
+## Output contract
+
+Results use JSON envelopes by default; `--json` explicitly selects that same format. `--agent` additionally guarantees no prompts or browser launch. Success/help/version go to stdout:
+
+```json
+{"ok":true,"data":[],"meta":{"schema_version":"1","service":"custos","profile":"staging","scope":"global","pagination":{"total":0,"page":1,"size":50,"pages":0,"complete":true}}}
+```
+
+Failures write one envelope to **stderr**, leave stdout empty, and exit nonzero:
+
+```json
+{"ok":false,"error":{"category":"forbidden","message":"Service returned HTTP 403.","http_status":403,"hint":"Inspect profile and grants; use auth login for an expired stored session or replace TESSERA_TOKEN."},"meta":{"schema_version":"1"}}
+```
+
+Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/types when present. Arbitrary upstream messages, HTML, validation inputs/context, browser errors, and keyring errors are not dumped. `error.meta` can carry partial list results or doctor checks.
+
+| Exit | Category |
+| --- | --- |
+| 0 | Success (including empty lists) |
+| 1 | Usage/validation |
+| 2 | Not found |
+| 3 | Authentication/secure storage |
+| 4 | Forbidden |
+| 5 | Rate limit |
+| 6 | Transport/timeout/cancellation |
+| 7 | API/unexpected response |
+| 8 | Failed/partial operation (reserved for later write slices) |
+
+## Agent guidance and acceptance
+
+The initial versioned [Tessera skill](skills/tessera/SKILL.md) and [Custos read reference](skills/tessera/references/custos.md) cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+
+[Issue #3 acceptance evidence and live checklist](docs/acceptance/issue-3.md) distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
+
+Maintainers: see [release and Homebrew publishing](docs/releases/README.md).

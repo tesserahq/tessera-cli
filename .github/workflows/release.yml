@@ -1,0 +1,58 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release (for example v0.1.0-beta.1)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Verify tag and source
+        shell: bash
+        run: |
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          go vet ./...
+          go test -race ./...
+      - name: Build all archives and formula
+        run: python3 scripts/release.py --version "${RELEASE_TAG#v}"
+      - name: Verify and test the packaged executable
+        shell: bash
+        run: |
+          cd dist
+          shasum -a 256 -c SHA256SUMS
+          mkdir unpacked
+          tar -xzf "tessera_${RELEASE_TAG#v}_linux_amd64.tar.gz" -C unpacked
+          cd ..
+          TESSERA_TEST_BINARY="$PWD/dist/unpacked/tessera" go test -count=1 ./internal/cli
+      - name: Publish release and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          flags=(--latest)
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags=(--prerelease --latest=false); fi
+          notes="docs/releases/$RELEASE_TAG.md"
+          test -f "$notes"
+          gh release create "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS dist/tessera.rb \
+            --verify-tag --title "Tessera $RELEASE_TAG" --notes-file "$notes" "${flags[@]}"

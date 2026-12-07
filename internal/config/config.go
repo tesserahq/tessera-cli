@@ -1,0 +1,188 @@
+// Package config resolves non-secret profiles without allowing local files to redirect credentials.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/tesserahq/tessera-cli/internal/output"
+)
+
+type Profile struct {
+	Issuer            string `json:"issuer"`
+	ClientID          string `json:"client_id"`
+	Audience          string `json:"custos_audience"`
+	CustosURL         string `json:"custos_url"`
+	CallbackURL       string `json:"callback_url"`
+	Refresh           bool   `json:"refresh"`
+	AllowLoopbackHTTP bool   `json:"allow_loopback_http"`
+	DefaultProject    string `json:"default_project,omitempty"`
+}
+type File struct {
+	DefaultProfile string             `json:"default_profile,omitempty"`
+	Profiles       map[string]Profile `json:"profiles"`
+}
+type Local struct {
+	Profile        string `json:"profile,omitempty"`
+	DefaultProject string `json:"default_project,omitempty"`
+}
+type Resolved struct {
+	Name string `json:"name"`
+	Profile
+	Sources map[string]string `json:"sources"`
+}
+
+func invalid() error {
+	return output.Fail(1, "validation", "Invalid profile configuration.", "Check the documented JSON schema, URLs, issuer, client ID, and Custos audience; local files may only select a profile/default project.")
+}
+func Decode(raw []byte, target any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(target) != nil {
+		return invalid()
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return invalid()
+	}
+	return nil
+}
+func Read(path string, target any) error {
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return invalid()
+	}
+	return Decode(raw, target)
+}
+func GlobalPath() string {
+	if p := os.Getenv("TESSERA_CONFIG"); p != "" {
+		return p
+	}
+	dir, _ := os.UserConfigDir()
+	return filepath.Join(dir, "tessera", "config.json")
+}
+func Resolve(path, localPath, selected string, getenv func(string) string) (Resolved, error) {
+	f := File{}
+	if err := Read(path, &f); err != nil {
+		return Resolved{}, err
+	}
+	l := Local{}
+	if err := Read(localPath, &l); err != nil {
+		return Resolved{}, err
+	}
+	name := f.DefaultProfile
+	source := "global configuration"
+	if l.Profile != "" {
+		name = l.Profile
+		source = "local configuration"
+	}
+	if v := getenv("TESSERA_PROFILE"); v != "" {
+		name = v
+		source = "environment"
+	}
+	if selected != "" {
+		name = selected
+		source = "flag"
+	}
+	if name == "" {
+		name = "default"
+		source = "default"
+	}
+	p, ok := f.Profiles[name]
+	if !ok {
+		return Resolved{}, output.Fail(1, "validation", "Selected profile is not configured.", "Run tessera config profiles set <name> --file profile.json.")
+	}
+	r := Resolved{Name: name, Profile: p, Sources: map[string]string{"profile": source}}
+	for _, key := range []string{"issuer", "client_id", "custos_audience", "custos_url", "callback_url", "refresh", "allow_loopback_http", "default_project"} {
+		r.Sources[key] = "global configuration"
+	}
+	if l.DefaultProject != "" {
+		r.DefaultProject = l.DefaultProject
+		r.Sources["default_project"] = "local configuration"
+	}
+	overrides := []struct {
+		env, key string
+		dest     *string
+	}{
+		{"TESSERA_ISSUER", "issuer", &r.Issuer}, {"TESSERA_CLIENT_ID", "client_id", &r.ClientID},
+		{"TESSERA_CUSTOS_AUDIENCE", "custos_audience", &r.Audience}, {"TESSERA_CUSTOS_URL", "custos_url", &r.CustosURL},
+		{"TESSERA_CALLBACK_URL", "callback_url", &r.CallbackURL}, {"TESSERA_PROJECT", "default_project", &r.DefaultProject},
+	}
+	for _, o := range overrides {
+		if v := getenv(o.env); v != "" {
+			*o.dest = v
+			r.Sources[o.key] = "environment"
+		}
+	}
+	if err := Validate(r.Profile); err != nil {
+		return Resolved{}, err
+	}
+	r.Issuer = strings.TrimRight(r.Issuer, "/") + "/"
+	r.CustosURL = strings.TrimRight(r.CustosURL, "/")
+	return r, nil
+}
+func Loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
+func SafeURL(raw string, allowHTTP bool) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Scheme == "https" || (allowHTTP && u.Scheme == "http" && Loopback(u.Hostname())))
+}
+func Validate(p Profile) error {
+	if strings.TrimSpace(p.ClientID) == "" || strings.TrimSpace(p.Audience) == "" || !SafeURL(p.Issuer, p.AllowLoopbackHTTP) || !SafeURL(p.CustosURL, p.AllowLoopbackHTTP) {
+		return invalid()
+	}
+	u, e := url.Parse(p.CallbackURL)
+	if e != nil || u.Scheme != "http" || !Loopback(u.Hostname()) || u.Port() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/callback" {
+		return invalid()
+	}
+	return nil
+}
+func SaveProfile(path, name string, p Profile) error {
+	if strings.TrimSpace(name) == "" {
+		return invalid()
+	}
+	if err := Validate(p); err != nil {
+		return err
+	}
+	f := File{}
+	if err := Read(path, &f); err != nil {
+		return err
+	}
+	if f.Profiles == nil {
+		f.Profiles = map[string]Profile{}
+	}
+	f.Profiles[name] = p
+	if f.DefaultProfile == "" {
+		f.DefaultProfile = name
+	}
+	raw, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return invalid()
+	}
+	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
+		return invalid()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*")
+	if err != nil {
+		return invalid()
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(append(raw, '\n')); err != nil {
+		tmp.Close()
+		return invalid()
+	}
+	if err = tmp.Close(); err != nil {
+		return invalid()
+	}
+	if os.Rename(tmp.Name(), path) != nil {
+		return invalid()
+	}
+	return nil
+}
