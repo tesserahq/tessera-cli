@@ -23,6 +23,7 @@ import (
 
 const secretValue = "SYNTHETIC-SECRET-VALUE-0451"
 const traceback = "Traceback UPSTREAM-TRACEBACK-SECRET"
+const checkTaskID = "7d4c1a2e-9b0f-4e3a-8c51-2f6d0e9b1a34"
 
 // fakeModela approximates the inspected Modela management contract with in-memory
 // state: exclude_unset updates, soft/hard deletes, credential redaction, frontmatter
@@ -39,6 +40,7 @@ type fakeModela struct {
 	attached map[string][]string
 	changes  []map[string]any
 	seq      int
+	legacy   bool // mimic Modela before tesserahq/modela#168
 	hook     func(w http.ResponseWriter, r *http.Request, body []byte) bool
 }
 
@@ -191,6 +193,24 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 			items = append(items, c)
 		}
 		pageOf(w, r, items)
+	case len(parts) == 3 && parts[1] == "catalog-changes" && r.Method == "GET":
+		if f.legacy {
+			write(405, map[string]any{"detail": "Method Not Allowed"})
+			return
+		}
+		for _, c := range f.changes {
+			if c["id"] == parts[2] {
+				write(200, c)
+				return
+			}
+		}
+		write(404, map[string]any{"detail": "missing"})
+	case len(parts) == 3 && parts[1] == "check-catalog" && r.Method == "GET":
+		if f.legacy {
+			write(404, map[string]any{"detail": "Not Found"})
+			return
+		}
+		write(200, map[string]any{"task_id": parts[2], "status": "running"})
 	case len(parts) == 3 && parts[1] == "catalog-changes" && r.Method == "PATCH":
 		for _, c := range f.changes {
 			if c["id"] == parts[2] {
@@ -205,7 +225,7 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		write(404, map[string]any{"detail": "missing"})
 	case path == "/providers/check-catalog" && r.Method == "POST":
-		write(202, map[string]any{"task_id": "task-123", "status": "queued"})
+		write(202, map[string]any{"task_id": checkTaskID, "status": "queued"})
 	case len(parts) == 3 && parts[0] == "system-prompts" && (parts[2] == "current" || parts[2] == "versions"):
 		var prompt map[string]any
 		for _, rec := range f.records["system-prompts"] {
@@ -292,7 +312,11 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if (kind == "system-prompts" && rec["name"] == in["name"]) || (kind == "mcp-servers" && rec["server_id"] == in["server_id"]) {
-				write(500, map[string]any{"code": 500, "message": traceback})
+				if f.legacy {
+					write(500, map[string]any{"code": 500, "message": traceback})
+				} else {
+					write(409, map[string]any{"detail": "already exists"})
+				}
 				return
 			}
 		}
@@ -631,8 +655,27 @@ func TestModelaUncertainWritesAreNeverRetried(t *testing.T) {
 	}
 }
 
-func TestModelaDuplicateNamesReturnTracebackWithoutLeaking(t *testing.T) {
+func TestModelaDuplicateNamesAreRejected(t *testing.T) {
 	f, srv := newFakeModela(t)
+	h := modelaSetup(t, srv.URL)
+	requireCode(t, h, 0, "modela", "system-prompts", "create", "--name", "support", "--agent")
+	modelaInput(h, map[string]any{"server_id": "dup-server", "name": "n", "url": "https://mcp.invalid"})
+	requireCode(t, h, 0, "modela", "mcp-servers", "create", "--file", "-", "--agent")
+	f.reset()
+	v := requireCode(t, h, 1, "modela", "system-prompts", "create", "--name", "support", "--agent")
+	if e, meta := errMeta(t, v); e["category"] != "conflict" || meta["outcome"] != "rejected" {
+		t.Fatal(e)
+	}
+	modelaInput(h, map[string]any{"server_id": "dup-server", "name": "n", "url": "https://mcp.invalid"})
+	requireCode(t, h, 1, "modela", "mcp-servers", "create", "--file", "-", "--agent")
+	if len(f.writes()) != 2 {
+		t.Fatal("duplicate creates retried", f.writes())
+	}
+}
+
+func TestModelaLegacyDuplicateNamesReturnTracebackWithoutLeaking(t *testing.T) {
+	f, srv := newFakeModela(t)
+	f.legacy = true
 	h := modelaSetup(t, srv.URL)
 	requireCode(t, h, 0, "modela", "system-prompts", "create", "--name", "support", "--agent")
 	f.reset()
@@ -860,9 +903,15 @@ func TestModelaProviderCatalogReviewAndCheck(t *testing.T) {
 	h := modelaSetup(t, srv.URL)
 	entry := "c0000000-0000-4000-8000-000000000001"
 	v := requireCode(t, h, 0, "modela", "providers", "catalog-changes", "review", entry, "--agent")
-	if data(v)["persistence_verified"] != true || f.bodies[0] != `{"reviewed":true}` {
-		t.Fatal(v, f.bodies)
+	if data(v)["persistence_verified"] != true || data(v)["verified_by"] != "entry_read" || f.bodies[0] != `{"reviewed":true}` ||
+		fmt.Sprint(f.seen()) != "[PATCH /providers/catalog-changes/"+entry+" GET /providers/catalog-changes/"+entry+"]" {
+		t.Fatal(v, f.seen())
 	}
+	v = requireCode(t, h, 0, "modela", "providers", "catalog-changes", "show", entry, "--agent")
+	if data(v)["reviewed_at"] == nil {
+		t.Fatal(v)
+	}
+	requireCode(t, h, 2, "modela", "providers", "catalog-changes", "show", "c0000000-0000-4000-8000-0000000000ff", "--agent")
 	f.reset()
 	requireCode(t, h, 0, "modela", "providers", "catalog-changes", "review", entry, "--unreview", "--agent")
 	if f.bodies[0] != `{"reviewed":false}` {
@@ -872,14 +921,43 @@ func TestModelaProviderCatalogReviewAndCheck(t *testing.T) {
 	f.reset()
 	v = requireCode(t, h, 0, "modela", "providers", "catalog", "check", "--agent")
 	d := data(v)
-	if d["queued"] != true || d["task_id"] != "task-123" || d["completion_verified"] != false || fmt.Sprint(f.seen()) != "[POST /providers/check-catalog]" {
+	if d["queued"] != true || d["task_id"] != checkTaskID || d["completion_verified"] != false || fmt.Sprint(f.seen()) != "[POST /providers/check-catalog]" ||
+		fmt.Sprint(d["status_command"]) != "[tessera modela providers catalog status "+checkTaskID+" --agent]" {
 		t.Fatal(d, f.seen())
 	}
+	f.reset()
+	v = requireCode(t, h, 0, "modela", "providers", "catalog", "status", checkTaskID, "--agent")
+	if d = data(v); d["status"] != "running" || d["completed"] != false || len(f.writes()) != 0 {
+		t.Fatal(d, f.seen())
+	}
+	requireCode(t, h, 1, "modela", "providers", "catalog", "status", "task-123", "--agent")
 	f.setHook(func(w http.ResponseWriter, r *http.Request, _ []byte) bool { <-r.Context().Done(); return true })
 	f.reset()
 	v = requireCode(t, h, 6, "modela", "providers", "catalog", "check", "--timeout", "200ms", "--agent")
 	if _, meta := errMeta(t, v); meta["outcome"] != "uncertain" || len(f.writes()) != 1 {
 		t.Fatal(meta, f.seen())
+	}
+}
+
+func TestModelaCatalogReadsOnOlderModela(t *testing.T) {
+	f, srv := newFakeModela(t)
+	f.legacy = true
+	h := modelaSetup(t, srv.URL)
+	entry := "c0000000-0000-4000-8000-000000000001"
+	v := requireCode(t, h, 0, "modela", "providers", "catalog-changes", "review", entry, "--agent")
+	if data(v)["persistence_verified"] != true || data(v)["verified_by"] != "filtered_list" || len(f.writes()) != 1 {
+		t.Fatal(v, f.seen())
+	}
+	v = requireCode(t, h, 7, "modela", "providers", "catalog-changes", "show", entry, "--agent")
+	if e, _ := errMeta(t, v); !strings.Contains(e["hint"].(string), "modela#168") {
+		t.Fatal(e)
+	}
+	v = requireCode(t, h, 2, "modela", "providers", "catalog", "status", checkTaskID, "--agent")
+	if e, _ := errMeta(t, v); !strings.Contains(e["hint"].(string), "modela#168") {
+		t.Fatal(e)
+	}
+	if len(f.writes()) != 1 {
+		t.Fatal("reads wrote", f.writes())
 	}
 }
 

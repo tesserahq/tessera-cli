@@ -2,7 +2,7 @@
 name: tessera
 description: Use the tessera CLI to discover commands, diagnose authentication, manage Custos definitions, memberships, policy sync and authorization checks, manage and execute Orcha workflows, inspect history and node kinds, and manage Sendly content, preview messages, send one email, inspect delivery events, and manage global Modela model configs, prompts, MCP servers, credentials, knowledge documents, and provider catalog reviews. Applies to Tessera service operations through the installed CLI.
 metadata:
-  version: "0.10.0"
+  version: "0.11.0"
 ---
 
 Use `tessera --help --agent` and command-level `--help --agent` for the installed command contract. This skill version covers the planned Custos workflows and Orcha definition management, execution, and reads; Sendly content management, inline rendering, one-recipient email sends, and email inspection; and Modela management (no completions). Do not construct HTTP fallbacks for missing commands.
