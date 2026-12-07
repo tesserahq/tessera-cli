@@ -204,7 +204,7 @@ func (a *app) configCommands() *cobra.Command {
 	})
 	set.Flags().StringVar(&file, "file", "", "Required profile JSON file or - for stdin")
 	set.Annotations["input_format"] = "one profile JSON object from --file <path> or --file -"
-	set.Long = "Required JSON fields: issuer, client_id, callback_url and at least one service URL/audience pair (custos_url/custos_audience, orcha_url/orcha_audience, sendly_url/sendly_audience, or modela_url/modela_audience). Optional fields: refresh (bool), allow_loopback_http (bool), default_project (string). Unknown fields are rejected."
+	set.Long = "Required JSON fields: issuer, client_id, callback_url and at least one service URL/audience pair (custos_url/custos_audience, orcha_url/orcha_audience, sendly_url/sendly_audience, modela_url/modela_audience, or looply_url/looply_audience). Optional fields: refresh (bool), allow_loopback_http (bool), default_project (string). Unknown fields are rejected."
 	profiles.AddCommand(set)
 	profiles.AddCommand(command("show", "Show the resolved non-secret profile and value sources", "local", "read-only", "tessera config profiles show --profile staging --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		p, e := a.resolve()
@@ -230,7 +230,7 @@ func (a *app) configCommands() *cobra.Command {
 func (a *app) authCommands() *cobra.Command {
 	root := group("auth", "Manage a local Auth0 session")
 	var service string
-	root.PersistentFlags().StringVar(&service, "service", "custos", "Audience/service (custos, orcha, sendly, or modela)")
+	root.PersistentFlags().StringVar(&service, "service", "custos", "Audience/service (custos, orcha, sendly, modela, or looply)")
 	check := func() (config.Resolved, error) { return a.resolveService(service) }
 	var loginTimeout time.Duration
 	login := command("login", "Log in interactively with Auth0 PKCE", "local", "opens browser and stores credentials in OS keyring", "tessera auth login --profile staging", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
