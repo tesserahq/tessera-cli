@@ -1,4 +1,4 @@
-# Custos reads and permission add — skill contract 0.3.0
+# Custos operations — skill contract 0.4.0
 
 Role and permission definition commands are global. They reject `--project` and `--domain`; a configured default project does not isolate a role or permission definition.
 
@@ -46,3 +46,50 @@ Failures put `outcome`, `mutation_attempted`, `retried:false`, the request, and 
 | `created_mismatch` (exit 8) | Read-back disagreed with the request; see `error.meta.mismatches` | Do not repeat the add; report to the user |
 
 Required grants in the Custos global domain: `custos.role` read (UUID lookup), `custos.permission` create, and `custos.permission` read for read-back. Custos also attempts a best-effort global policy insertion for the new permission; the CLI neither relies on nor verifies it.
+
+## Manage global definitions (#5)
+
+```sh
+tessera custos roles create --name "Example role" --identifier example-role --agent
+tessera custos roles update <role-uuid-or-identifier> --description "Updated" --agent
+tessera custos roles update <role-uuid> --clear-description --agent
+tessera custos permissions update <permission-uuid> --action write --agent
+tessera custos roles delete <role-uuid> --yes --agent
+tessera custos permissions delete <permission-uuid> --yes --agent
+```
+
+Role create/update and permission update accept convenience flags or one JSON file/stdin source. Role fields are `name`, `identifier`, and `description`; permission update fields are `object`, `action`, and `role_id`. Omitted fields survive updates. Only role description can be explicitly null; other fields are non-nullable in Custos storage even though update schemas accept null. Empty/unchanged updates fail. `--clear-description` sends null; `--description ""` sends an empty string. Permission `role_id` is an observed role UUID, not an identifier.
+
+Deletes require `--yes`, return `data:null`, and verify a subsequent 404. Role deletion can cascade permissions/memberships, and the backend attempts policy cleanup on role/permission deletion. Verification establishes record absence only. Successful create/update responses return the saved entity and `persistence_verified:true`; failed read-back exits 8 and preserves the ID/saved record in `error.meta`. An uncertain write is never replayed. Writes retain the complete verification result; `--fields` is for the advertised read commands.
+
+## Users and scoped memberships (#6)
+
+```sh
+tessera custos users list --query alice --all --max-items 100 --agent
+tessera custos users show <custos-user-uuid> --agent
+tessera custos roles memberships list <role-uuid-or-identifier> --agent
+tessera custos users memberships list <custos-user-uuid> --agent
+tessera custos memberships show <membership-uuid> --agent
+tessera custos roles memberships add <role-uuid> --user <custos-user-uuid> --project <project-uuid> --agent
+tessera custos memberships remove <membership-uuid> --domain <domain> --yes --agent
+```
+
+User search covers first name, last name, and email, excluding service accounts in the current API. Choose an exact observed user UUID; never pick a similar name or pass an Auth0 `sub` as a user UUID. Membership lists span domains; they have pagination, but no invented scope filter. Inspect each record's domain.
+
+Membership add accepts `--user` plus scope flags, or JSON with `user_id`, `domain` or `project_id`, and optional object/null `domain_metadata`. Unknown fields and conflicting file/flag values fail locally. Scope is exactly one explicit domain or project UUID mapped directly to the domain. A configured default project can satisfy the project, and the result exposes its source. `*` must be explicitly supplied as a domain; missing/null/empty scope and a wildcard default project never become global access. When both domain and project are supplied, fail even if they look equivalent.
+
+The CLI resolves the role exactly and confirms the user via Custos, makes one membership request, then reads the returned membership ID. The backend may return an existing membership, so report `creation_status:created_or_existing` rather than claiming a new grant. Metadata is verified when supplied. Removal reads the membership and refuses a domain mismatch or legacy null domain before its single delete; then it verifies 404. These checks do not prove an effective authorization decision. The CLI makes no explicit Identies call; backend user-resolution behavior stays with Custos.
+
+## Explicit policy sync and authorization checks (#7)
+
+```sh
+tessera custos roles policies sync <role-uuid> --domain <domain> --agent
+tessera custos authorization check --user <custos-user-uuid> --resource orcha.workflow --action read --domain <domain> --agent
+tessera custos authorization check --user <custos-user-uuid> --resource orcha.workflow --action read --project <project-uuid> --resource-id <workflow-uuid> --agent
+```
+
+Run sync only when the user requests it. It sends only the selected domain to the exact role's policies route. Preserve `success` and every returned counter. A false success or any failed count exits 8, even under HTTP 200; details remain in `error.meta.result`. The current backend can count already-existing policies as added; report backend counters without claiming all are new, missing, or reconciled. No retries, obsolete-policy removal, automatic repair, or automatic follow-up checks are performed.
+
+Authorization check is a separate read-only POST query. Its `--user` accepts the Custos UUID used in membership bindings; the raw backend takes a subject string as-is, so the CLI does not translate Auth0 subjects or role identifiers. `resource_id` is optional, including JSON null. `allowed:false` with its reason is a successful query (exit 0), not a CLI failure. Compare the returned domain, resource, action, and subject with the user's intent.
+
+Both commands accept one JSON file/stdin object instead of convenience input flags; sync supports `domain`/`project_id`, and check supports `user_id`, `resource`, `action`, `domain`/`project_id`, and optional `resource_id`. The same explicit scope/default-project rules apply. Avoid inferring effective access from saved definitions, membership persistence, or sync counters: only report the authorization decision actually returned for the requested subject and scope.
