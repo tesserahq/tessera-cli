@@ -162,6 +162,24 @@ func (a *app) success(data any, service, profile, scope string, extra map[string
 	}
 	return output.Write(a.o.Out, map[string]any{"ok": true, "data": data, "meta": meta})
 }
+
+// readInput reads one bounded input document from a path or "-" for stdin.
+func (a *app) readInput(file string) ([]byte, error) {
+	var r io.Reader = a.o.In
+	if file != "-" {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, output.Fail(1, "validation", "Cannot read the input file.", "")
+		}
+		defer f.Close()
+		r = f
+	}
+	raw, e := io.ReadAll(io.LimitReader(r, 65537))
+	if e != nil || len(raw) > 65536 {
+		return nil, output.Fail(1, "validation", "Input JSON exceeds 64 KiB or cannot be read.", "")
+	}
+	return raw, nil
+}
 func (a *app) configCommands() *cobra.Command {
 	cfg := group("config", "Configure non-secret connection profiles")
 	profiles := group("profiles", "Manage named global profiles")
@@ -171,20 +189,9 @@ func (a *app) configCommands() *cobra.Command {
 		if file == "" {
 			return output.Fail(1, "validation", "A profile JSON file is required.", "Use --file <path> or --file - for stdin.")
 		}
-		var r io.Reader = a.o.In
-		var f *os.File
-		if file != "-" {
-			var err error
-			f, err = os.Open(file)
-			if err != nil {
-				return output.Fail(1, "validation", "Cannot read profile file.", "")
-			}
-			defer f.Close()
-			r = f
-		}
-		raw, e := io.ReadAll(io.LimitReader(r, 65537))
-		if e != nil || len(raw) > 65536 {
-			return output.Fail(1, "validation", "Profile JSON exceeds the limit or cannot be read.", "")
+		raw, e := a.readInput(file)
+		if e != nil {
+			return e
 		}
 		var p config.Profile
 		if e = config.Decode(raw, &p); e != nil {
@@ -274,10 +281,10 @@ const roleFields = "id,name,identifier,description,created_at,updated_at"
 const permissionFields = "id,object,action,role_id,created_at,updated_at"
 
 func (a *app) custosCommands() *cobra.Command {
-	root := group("custos", "Read global Custos role and permission definitions")
-	roles := group("roles", "Inspect global role definitions")
+	root := group("custos", "Inspect and extend global Custos role and permission definitions")
+	roles := group("roles", "Inspect global role definitions and their permissions")
 	permissions := group("permissions", "Inspect global permission definitions")
-	nested := group("permissions", "Inspect permissions on an exact role")
+	nested := group("permissions", "Inspect or add permissions on an exact role")
 	root.AddCommand(roles, permissions)
 	roles.AddCommand(nested)
 	addList := func(parent *cobra.Command, kind, fields string, roleArg bool) {
@@ -324,6 +331,7 @@ func (a *app) custosCommands() *cobra.Command {
 	addList(roles, "roles", roleFields, false)
 	addList(permissions, "permissions", permissionFields, false)
 	addList(nested, "roles permissions", permissionFields, true)
+	nested.AddCommand(a.addPermissionCommand())
 	for _, spec := range []struct {
 		parent               *cobra.Command
 		role                 bool
@@ -352,6 +360,71 @@ func (a *app) custosCommands() *cobra.Command {
 		spec.parent.AddCommand(c)
 	}
 	return root
+}
+func (a *app) addPermissionCommand() *cobra.Command {
+	var object, action, file string
+	c := command("add <role-id-or-identifier>", "Add one object/action permission to an existing role and verify it persisted", "global",
+		"creates one global permission definition; never creates roles, syncs policies, or adds memberships",
+		"tessera custos roles permissions add <role-id-or-identifier> --object orcha.workflow --action read --agent\n"+
+			`echo '{"object":"orcha.workflow","action":"read"}' | tessera custos roles permissions add <role-id-or-identifier> --file - --agent`,
+		cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
+			in, e := a.permissionInput(cmd, file, object, action)
+			if e != nil {
+				return e
+			}
+			client, p, e := a.client(cmd.Context())
+			if e != nil {
+				return e
+			}
+			data, e := client.AddRolePermission(cmd.Context(), args[0], in)
+			if e != nil {
+				return e
+			}
+			return a.success(data, "custos", p.Name, "global", nil)
+		})
+	c.Flags().StringVar(&object, "object", "", "Permission object, e.g. orcha.workflow (with --action; not with --file)")
+	c.Flags().StringVar(&action, "action", "", "Permission action, e.g. read (with --object; not with --file)")
+	c.Flags().StringVar(&file, "file", "", `One JSON object {"object","action"} from a path or - for stdin (instead of flags)`)
+	c.Annotations["input_format"] = `--object and --action flags, or exactly one JSON object {"object":string,"action":string} via --file <path> or --file -`
+	c.Long = "Resolves the role by exact UUID or stable identifier (never creates it), posts only object and action to that role's UUID once, then reads the returned permission ID back and compares id, role_id, object, and action. " +
+		"Success reports persistence_verified:true and authorization_verified:null. Permission definitions are global: persistence does not grant project access, and the command performs no policy sync, membership change, or authorization check. " +
+		"Failures carry error.meta.outcome: not_attempted, rejected (HTTP 400 is usually a duplicate; never upserted), uncertain (timeout/5xx/unreadable response; not retried), created_unverified or created_mismatch (exit 8; created permission preserved in error.meta). " +
+		"Run the read-only argv in error.meta.reconciliation_command before any retry."
+	return c
+}
+
+// permissionInput accepts exactly one input source and validates it before any credential or HTTP use.
+func (a *app) permissionInput(cmd *cobra.Command, file, object, action string) (custos.PermissionInput, error) {
+	flags := cmd.Flags()
+	if flags.Changed("file") {
+		if flags.Changed("object") || flags.Changed("action") {
+			return custos.PermissionInput{}, output.Fail(1, "validation", "Use either --file or --object/--action, not both.", "")
+		}
+		if file == "" {
+			return custos.PermissionInput{}, output.Fail(1, "validation", "--file requires a path or - for stdin.", "")
+		}
+		raw, e := a.readInput(file)
+		if e != nil {
+			return custos.PermissionInput{}, e
+		}
+		var v struct {
+			Object *string `json:"object"`
+			Action *string `json:"action"`
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(&v) != nil || d.Decode(new(any)) != io.EOF {
+			return custos.PermissionInput{}, output.Fail(1, "validation", "Input must be exactly one JSON object with only the string fields object and action.", "")
+		}
+		if v.Object == nil || v.Action == nil {
+			return custos.PermissionInput{}, output.Fail(1, "validation", "Input JSON requires both object and action strings.", "")
+		}
+		object, action = *v.Object, *v.Action
+	} else if !flags.Changed("object") || !flags.Changed("action") {
+		return custos.PermissionInput{}, output.Fail(1, "validation", "Both --object and --action are required (or --file).", "Example: --object orcha.workflow --action read")
+	}
+	in := custos.PermissionInput{Object: object, Action: action}
+	return in, in.Validate()
 }
 func validateFields(fields, allowed string) error {
 	if fields == "" {
