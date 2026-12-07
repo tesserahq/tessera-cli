@@ -371,16 +371,18 @@ Add the Modela pair to a profile (both or neither): `"modela_url": "https://mode
 ./bin/tessera modela credentials create --file credential.json --agent   # secrets only via file/stdin
 ./bin/tessera modela knowledge-documents create --title Handbook --content-file handbook.md --agent
 ./bin/tessera modela providers catalog-changes list --reviewed false --agent
+./bin/tessera modela providers catalog check --agent
+./bin/tessera modela providers catalog status <task-id> --agent
 ./bin/tessera modela usage costs --group-by model --start-date 2026-11-01 --end-date 2026-11-30 --agent
 ```
 
 The tree covers model configs (with types and MCP attachments), system prompts and versions, MCP servers and tool catalogs, credentials and their types, knowledge documents, providers and catalog-change review/check, built-in tools, system settings, completion request history, and cost analytics. It is management only: completion, summarize, scan, and credential reveal are not exposed. All Modela definitions are global (`*` domain) and reject `--project`/`--domain`.
 
-Writes validate input locally, read before updating, refuse no-ops, are sent once, and verify the saved record. Credential secret values are never displayed. Deletes require `--yes`. Modela returns HTTP 500 for duplicate prompt names and MCP `server_id`s, which the CLI reports as `uncertain` rather than retrying. See `tessera modela --help --agent`, the [Modela skill reference](skills/tessera/references/modela.md), and [acceptance](docs/acceptance/modela.md); live acceptance waits on #20.
+Writes validate input locally, read before updating, refuse no-ops, are sent once, and verify the saved record. Credential secret values are never displayed. Deletes require `--yes`. Duplicate prompt names and MCP `server_id`s are rejected with 409; Modela versions before tesserahq/modela#168 return HTTP 500 instead, which the CLI reports as `uncertain` rather than retrying. `catalog-changes show` and `catalog status` need that Modela version; catalog reviews fall back to list verification on older deployments. See `tessera modela --help --agent`, the [Modela skill reference](skills/tessera/references/modela.md), and [acceptance](docs/acceptance/modela.md); live acceptance waits on #20.
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.10.0) with [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.11.0) with [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 

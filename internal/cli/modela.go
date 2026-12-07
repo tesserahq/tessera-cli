@@ -295,6 +295,8 @@ func (a *app) modelaResource(root *cobra.Command, spec resourceCLI) *cobra.Comma
 	return g
 }
 
+const catalogChangeFields = "id,provider_id,kind,model_id,error_category,detected_at,reviewed_at,reviewed_by_id"
+
 const writeContract = "Unknown fields, wrong types, and nulls the backend cannot honor fail before any request. Updates read the record first, refuse no-ops, preserve omitted fields, and verify requested and preserved fields on read-back. Writes are sent once: 4xx is 'rejected'; timeout/redirect/5xx/unreadable success is 'uncertain' with a read-only reconciliation_command and is never retried. Fields that cannot be compared are listed in unverified_fields."
 
 func inputFormat(r modela.Resource, create bool, spec resourceCLI) string {
@@ -378,7 +380,7 @@ func (a *app) modelaCommands() *cobra.Command {
 	// System prompts (#23).
 	prompts := a.modelaResource(root, resourceCLI{r: modela.SystemPrompts, short: "Manage global system prompts and their versions", flags: []string{"name", "note"}, contentKey: "content", contentMax: modelaJSONLimit,
 		example:     "tessera modela system-prompts create --name support --content-file prompt.md --note 'Initial' --agent",
-		createNotes: "Creates version 1 with content (default empty). A duplicate name currently returns HTTP 500 from Modela and is reported as uncertain.",
+		createNotes: "Creates version 1 with content (default empty). A duplicate name is rejected with HTTP 409 (Modela before tesserahq/modela#168 returns 500, reported as uncertain).",
 		updateNotes: "Requires name and/or content; null is rejected because Modela ignores it. A new version is created only when content changes. Prompts are addressed by UUID here and by name for current/versions."})
 	a.modelaRead(prompts, "current <name>", "Show the current version of a prompt by exact name", "tessera modela system-prompts current <name> --agent", "", cobra.ExactArgs(1),
 		func(ctx context.Context, c modela.Client, args []string) (any, error) {
@@ -415,7 +417,7 @@ func (a *app) modelaCommands() *cobra.Command {
 
 	// MCP servers (#24).
 	mcp := a.modelaResource(root, resourceCLI{r: modela.MCPServers, short: "Manage the global MCP server registry",
-		createNotes: "server_id: lowercase alphanumeric/hyphen; url: http(s). A duplicate server_id currently returns HTTP 500 from Modela and is reported as uncertain.",
+		createNotes: "server_id: lowercase alphanumeric/hyphen; url: http(s). A duplicate server_id is rejected with HTTP 409 (Modela before tesserahq/modela#168 returns 500, reported as uncertain).",
 		updateNotes: "PATCH with omission preserved; explicit null clears credential_id, tool_prefix, extended_info. Updates invalidate the cached tool catalog."})
 	tools := group("tools", "Inspect or refresh an MCP server's tool catalog (contacts the remote server)")
 	mcp.AddCommand(tools)
@@ -460,7 +462,7 @@ func (a *app) modelaCommands() *cobra.Command {
 	changes := group("catalog-changes", "Inspect and review provider model-catalog changes")
 	providers.AddCommand(changes)
 	var providerID, kind, reviewed string
-	changesList := a.modelaList(changes, "list", "List catalog changes and failed checks, newest first", "tessera modela providers catalog-changes list --reviewed false --agent", "id,provider_id,kind,model_id,error_category,detected_at,reviewed_at,reviewed_by_id", cobra.NoArgs,
+	changesList := a.modelaList(changes, "list", "List catalog changes and failed checks, newest first", "tessera modela providers catalog-changes list --reviewed false --agent", catalogChangeFields, cobra.NoArgs,
 		func(cmd *cobra.Command, _ []string) (string, url.Values, func(json.RawMessage) bool, error) {
 			q := url.Values{}
 			if cmd.Flags().Changed("provider") {
@@ -480,6 +482,11 @@ func (a *app) modelaCommands() *cobra.Command {
 	changesList.Flags().StringVar(&providerID, "provider", "", "Filter by provider id")
 	changesList.Flags().StringVar(&kind, "kind", "", "Filter by change kind")
 	changesList.Flags().StringVar(&reviewed, "reviewed", "", "Filter by review state: true or false")
+	a.modelaRead(changes, "show <id>", "Show one catalog change or failed check", "tessera modela providers catalog-changes show <id> --agent", catalogChangeFields, cobra.ExactArgs(1),
+		func(ctx context.Context, c modela.Client, args []string) (any, error) {
+			return c.CatalogChange(ctx, args[0])
+		},
+		func(args []string) error { return modela.ValidateID(args[0]) }).Long = modelaGlobal + " Requires Modela with tesserahq/modela#168; older deployments report an API error and catalog-changes list still works."
 	var unreview bool
 	review := command("review <id>", "Mark a catalog change reviewed (or --unreview) and verify", "global", "updates a provider catalog change review state", "tessera modela providers catalog-changes review <id> --agent", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		if err := modela.ValidateID(args[0]); err != nil {
@@ -490,15 +497,20 @@ func (a *app) modelaCommands() *cobra.Command {
 		})
 	})
 	review.Flags().BoolVar(&unreview, "unreview", false, "Clear the review instead of marking reviewed")
-	review.Long = modelaGlobal + " Sent once. Modela has no single-entry read, so the result is verified from the response and a bounded list filtered by provider and review state."
+	review.Long = modelaGlobal + " Sent once, then verified by reading the entry back (data.verified_by:entry_read). On Modela versions without a single-entry read (before tesserahq/modela#168) it falls back to a bounded list filtered by provider and review state (verified_by:filtered_list)."
 	changes.AddCommand(review)
 	catalog := group("catalog", "Trigger provider model-catalog checks")
 	providers.AddCommand(catalog)
 	check := command("check", "Queue a provider model-catalog drift check", "global", "queues an asynchronous background check that contacts providers", "tessera modela providers catalog check --agent", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 		return a.modelaMutation(cmd, func(c modela.Client) (modela.Result, error) { return c.CheckCatalog(cmd.Context()) })
 	})
-	check.Long = modelaGlobal + " Sent once and reports queued with the task_id; there is no completion route, so completion_verified is always false. Inspect catalog-changes later."
+	check.Long = modelaGlobal + " Sent once and reports queued with the task_id and a read-only status_command; completion_verified is always false here. Follow with catalog status <task-id>, then inspect catalog-changes."
 	catalog.AddCommand(check)
+	a.modelaRead(catalog, "status <task-id>", "Report a queued catalog check's state", "tessera modela providers catalog status <task-id> --agent", "", cobra.ExactArgs(1),
+		func(ctx context.Context, c modela.Client, args []string) (any, error) {
+			return c.CatalogCheckStatus(ctx, args[0])
+		},
+		func(args []string) error { return modela.ValidateID(args[0]) }).Long = modelaGlobal + " Read-only. status is pending, running, succeeded, or failed; pending also covers an unknown or expired task ID. succeeded means the run finished: a provider whose model list could not be fetched is recorded as a check_failed catalog change. Requires Modela with tesserahq/modela#168."
 	builtin := group("tools", "Discover Modela built-in tools")
 	root.AddCommand(builtin)
 	a.modelaRead(builtin, "list", "List built-in tools usable in model config enabled_tools (non-paginated)", "tessera modela tools list --agent", "name,description", cobra.NoArgs,

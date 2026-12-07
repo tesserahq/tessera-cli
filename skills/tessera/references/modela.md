@@ -1,4 +1,4 @@
-# Modela management — skill contract 0.10.0
+# Modela management — skill contract 0.11.0
 
 Use installed machine help to confirm availability: `tessera modela --help --agent`. Modela commands manage **global** definitions only. They never run completions, summarize, scan, or reveal credential secrets; do not build HTTP fallbacks for those.
 
@@ -19,6 +19,7 @@ tessera modela system-prompts versions list <name>    tessera modela mcp-servers
 tessera modela mcp-servers tools list <id>            tessera modela credentials list|show <id>
 tessera modela credentials types list                 tessera modela knowledge-documents list|show <id>
 tessera modela providers list                         tessera modela providers catalog-changes list [--provider --kind --reviewed true|false]
+tessera modela providers catalog-changes show <id>    tessera modela providers catalog status <task-id>
 tessera modela tools list                             tessera modela system settings show
 tessera modela usage requests list [--project-id] | show <id>
 tessera modela usage costs --group-by user|provider|model|project_id [--start-date --end-date --project-id --provider --model --created-by --limit]
@@ -35,7 +36,7 @@ Only mutate within the user's request. Create/update take one JSON object via `-
 - System prompt content changes create a new version. `versions create <name>` appends and verifies it is current; notes are unverified.
 - Credential `fields` are secrets: pass them only via a file or stdin, never on the command line or in your reply. Responses show Modela's redacted values; fields are reported in `unverified_fields`. `type` cannot change; `fields` on update replaces all stored fields. There is no reveal command.
 - Knowledge document `raw_content` is limited to 1 MiB; frontmatter becomes metadata and indexing is asynchronous, so `chunk_count` may lag.
-- `model-configs mcp-servers attach|detach`, `mcp-servers tools refresh`, `providers catalog-changes review [--unreview]`, and `providers catalog check` are single-request operations. The catalog check is only queued (`completion_verified:false`); inspect catalog-changes later.
+- `model-configs mcp-servers attach|detach`, `mcp-servers tools refresh`, `providers catalog-changes review [--unreview]`, and `providers catalog check` are single-request operations. A review is verified by reading the entry back (`verified_by:entry_read`), or through a filtered list on older Modela (`verified_by:filtered_list`). The catalog check is only queued (`completion_verified:false`); run its read-only `status_command` (`providers catalog status <task-id>`), then inspect catalog-changes. `pending` also covers an unknown or expired task ID, and `succeeded` means the run finished: providers that could not be fetched appear as `check_failed` catalog changes.
 - Deletes require `--yes` and verify a subsequent 404. Model configs, MCP servers, and credentials are soft-deleted; knowledge documents are hard-deleted. A system prompt referenced by a model config is rejected with 409.
 
 ## Outcomes
@@ -43,5 +44,7 @@ Only mutate within the user's request. Create/update take one JSON object via `-
 Treat `ok` and exit status as authoritative. Failures carry `error.meta.outcome`:
 
 - `rejected`: Modela refused (4xx). 409 is a conflict (for example a duplicate slug or a referenced prompt) and exits 1.
-- `uncertain`: timeout, redirect, 5xx, or unreadable success. Modela returns HTTP 500 for duplicate system prompt names and MCP `server_id`s, so the record may already exist. Never retry; run the read-only `reconciliation_command` and report what it shows.
+- `uncertain`: timeout, redirect, 5xx, or unreadable success. Never retry; run the read-only `reconciliation_command` and report what it shows. Modela versions before tesserahq/modela#168 return HTTP 500 for duplicate system prompt names and MCP `server_id`s, so on those the record may already exist; newer versions return 409.
+
+`providers catalog-changes show` and `providers catalog status` need Modela with tesserahq/modela#168; on older deployments they fail with a hint naming that change. Do not fall back to raw HTTP.
 - `saved_unverified` (exit 8): the write was accepted but read-back disagreed (`mismatched_fields`). Do not repeat the write.

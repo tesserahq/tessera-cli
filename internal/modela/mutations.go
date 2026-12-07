@@ -20,7 +20,7 @@ type Result struct {
 
 // write sends exactly one request. 4xx is a definite rejection; transport failures,
 // timeouts, redirects, 5xx, and unreadable success bodies are uncertain. Upstream
-// bodies are never echoed (Modela returns tracebacks in some 500 responses).
+// bodies are never echoed (Modela before tesserahq/modela#168 returns tracebacks in 500 responses).
 func (c Client) write(ctx context.Context, method, path string, payload any, target any, meta map[string]any) error {
 	var body io.Reader
 	contentType := ""
@@ -43,14 +43,14 @@ func (c Client) write(ctx context.Context, method, path string, payload any, tar
 		meta["outcome"] = "rejected"
 		if e.Status == 409 {
 			e.Code, e.Category = 1, "conflict"
-			e.Hint = "Modela reported a conflict (duplicate slug or a record still referenced). Nothing was changed; inspect the related records."
+			e.Hint = "Modela reported a conflict (a duplicate slug, name, or server_id, or a record still referenced). Nothing was changed; inspect the related records."
 		}
 	} else {
 		meta["outcome"] = "uncertain"
 		e.Message = "The write outcome is uncertain; it was not retried."
 		e.Hint = "Run the read-only reconciliation_command before any further write."
 		if e.Status == 500 {
-			e.Hint += " Modela currently returns HTTP 500 for duplicate system prompt names and MCP server_ids."
+			e.Hint += " Modela versions before tesserahq/modela#168 return HTTP 500 for duplicate system prompt names and MCP server_ids."
 		}
 	}
 	e.Meta = meta
@@ -451,7 +451,18 @@ func (c Client) ReviewCatalogChange(ctx context.Context, id string, reviewed boo
 	if isNull(entry.ReviewedAt) == reviewed {
 		return Result{}, verificationFailure(meta, nil, "The response does not reflect the requested review state.")
 	}
-	// No single-entry read route exists: confirm through the filtered list.
+	got, err := c.catalogChange(ctx, id)
+	switch {
+	case err == nil:
+		if !sameID(entityID(got), id) || isNull(decode(got)["reviewed_at"]) == reviewed {
+			meta["readback"] = got
+			return Result{}, verificationFailure(meta, nil, "The saved entry does not have the requested review state.")
+		}
+		return Result{Data: map[string]any{"catalog_change": got, "persistence_verified": true, "verified_by": "entry_read"}}, nil
+	case !routeMissing(err):
+		return Result{}, verificationFailure(meta, err, "")
+	}
+	// Modela before tesserahq/modela#168 has no single-entry read: confirm through the filtered list.
 	q := url.Values{"provider_id": {entry.ProviderID}, "reviewed": {map[bool]string{true: "true", false: "false"}[reviewed]}}
 	items, _, err := c.List(ctx, "/providers/catalog-changes", q, all, ValidCatalogChange)
 	if err != nil {
@@ -459,7 +470,7 @@ func (c Client) ReviewCatalogChange(ctx context.Context, id string, reviewed boo
 	}
 	for _, item := range items {
 		if sameID(entityID(item), id) {
-			return Result{Data: map[string]any{"catalog_change": item, "persistence_verified": true}}, nil
+			return Result{Data: map[string]any{"catalog_change": item, "persistence_verified": true, "verified_by": "filtered_list"}}, nil
 		}
 	}
 	return Result{}, verificationFailure(meta, nil, "The entry was not found in the filtered list with the requested review state.")
@@ -480,5 +491,52 @@ func (c Client) CheckCatalog(ctx context.Context) (Result, error) {
 	if json.Unmarshal(out, &v) != nil || v.TaskID == "" {
 		return Result{}, uncertainResponse(meta)
 	}
-	return Result{Data: map[string]any{"task_id": v.TaskID, "status": v.Status, "queued": true, "completion_verified": false}}, nil
+	return Result{Data: map[string]any{"task_id": v.TaskID, "status": v.Status, "queued": true, "completion_verified": false,
+		"status_command": []string{"tessera", "modela", "providers", "catalog", "status", v.TaskID, "--agent"}}}, nil
+}
+
+// routeMissing reports a 405 from a deployment where the path exists only for other methods.
+func routeMissing(err error) bool {
+	e := output.AsError(err)
+	return e != nil && e.Status == 405
+}
+
+func (c Client) catalogChange(ctx context.Context, id string) (json.RawMessage, error) {
+	return c.Object(ctx, "/providers/catalog-changes/"+id, ValidCatalogChange)
+}
+
+// CatalogChange reads one catalog change (Modela with tesserahq/modela#168).
+func (c Client) CatalogChange(ctx context.Context, id string) (json.RawMessage, error) {
+	if err := ValidateID(id); err != nil {
+		return nil, err
+	}
+	raw, err := c.catalogChange(ctx, id)
+	if routeMissing(err) {
+		return nil, output.Fail(7, "api", "This Modela deployment cannot read a single catalog change.", "Upgrade Modela (tesserahq/modela#168) or use providers catalog-changes list.")
+	}
+	return raw, err
+}
+
+var checkStates = map[string]bool{"pending": true, "running": true, "succeeded": true, "failed": true}
+
+// CatalogCheckStatus reads a queued check's state. pending also covers unknown or expired task IDs.
+func (c Client) CatalogCheckStatus(ctx context.Context, taskID string) (map[string]any, error) {
+	if err := ValidateID(taskID); err != nil {
+		return nil, err
+	}
+	var v struct {
+		TaskID string `json:"task_id"`
+		Status string `json:"status"`
+	}
+	if err := c.get(ctx, "/providers/check-catalog/"+taskID, nil, &v); err != nil {
+		if e := output.AsError(err); e != nil && (e.Status == 404 || e.Status == 405) {
+			e.Hint = "Modela versions before tesserahq/modela#168 cannot report catalog check status; inspect providers catalog-changes list instead."
+		}
+		return nil, err
+	}
+	if !sameID(v.TaskID, taskID) || !checkStates[v.Status] {
+		return nil, output.Fail(7, "api", "Unexpected catalog check status response.", "Check the deployed API contract.")
+	}
+	return map[string]any{"task_id": v.TaskID, "status": v.Status, "completed": v.Status == "succeeded" || v.Status == "failed",
+		"note": "pending also covers an unknown or expired task ID; provider fetch failures appear as check_failed catalog changes, not as a failed run."}, nil
 }
