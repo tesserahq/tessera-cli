@@ -82,7 +82,7 @@ func New(store Store, c *http.Client) *Manager {
 	return &Manager{Store: store, Client: c, OpenBrowser: OpenBrowser, Now: time.Now}
 }
 func Binding(p config.Resolved) string {
-	raw, _ := json.Marshal([]string{p.Name, p.Issuer, p.ClientID, p.Audience, p.CustosURL})
+	raw, _ := json.Marshal([]string{p.Name, p.Issuer, p.ClientID, p.TokenAudience(), p.Endpoint()})
 	h := sha256.Sum256(raw)
 	return hex.EncodeToString(h[:])
 }
@@ -130,7 +130,7 @@ func CheckToken(token string, p config.Resolved, now time.Time) error {
 		}
 		found := false
 		for _, a := range many {
-			if a == p.Audience {
+			if a == p.TokenAudience() {
 				found = true
 			}
 		}
@@ -284,7 +284,7 @@ func (m *Manager) Login(ctx context.Context, p config.Resolved) error {
 	if p.Refresh {
 		scope += " offline_access"
 	}
-	q := url.Values{"response_type": {"code"}, "client_id": {p.ClientID}, "audience": {p.Audience}, "redirect_uri": {redirect}, "scope": {scope}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
+	q := url.Values{"response_type": {"code"}, "client_id": {p.ClientID}, "audience": {p.TokenAudience()}, "redirect_uri": {redirect}, "scope": {scope}, "state": {state}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"}}
 	if m.OpenBrowser(ctx, p.Issuer+"authorize?"+q.Encode()) != nil {
 		return authError("Could not launch the browser.")
 	}

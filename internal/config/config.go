@@ -17,8 +17,10 @@ import (
 type Profile struct {
 	Issuer            string `json:"issuer"`
 	ClientID          string `json:"client_id"`
-	Audience          string `json:"custos_audience"`
-	CustosURL         string `json:"custos_url"`
+	Audience          string `json:"custos_audience,omitempty"`
+	CustosURL         string `json:"custos_url,omitempty"`
+	OrchaURL          string `json:"orcha_url,omitempty"`
+	OrchaAudience     string `json:"orcha_audience,omitempty"`
 	CallbackURL       string `json:"callback_url"`
 	Refresh           bool   `json:"refresh"`
 	AllowLoopbackHTTP bool   `json:"allow_loopback_http"`
@@ -36,10 +38,11 @@ type Resolved struct {
 	Name string `json:"name"`
 	Profile
 	Sources map[string]string `json:"sources"`
+	Service string            `json:"-"`
 }
 
 func invalid() error {
-	return output.Fail(1, "validation", "Invalid profile configuration.", "Check the documented JSON schema, URLs, issuer, client ID, and Custos audience; local files may only select a profile/default project.")
+	return output.Fail(1, "validation", "Invalid profile configuration.", "Check the documented JSON schema, URLs, issuer, client ID, and service endpoint/audience pairs; local files may only select a profile/default project.")
 }
 func Decode(raw []byte, target any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -101,7 +104,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 		return Resolved{}, output.Fail(1, "validation", "Selected profile is not configured.", "Run tessera config profiles set <name> --file profile.json.")
 	}
 	r := Resolved{Name: name, Profile: p, Sources: map[string]string{"profile": source}}
-	for _, key := range []string{"issuer", "client_id", "custos_audience", "custos_url", "callback_url", "refresh", "allow_loopback_http", "default_project"} {
+	for _, key := range []string{"issuer", "client_id", "custos_audience", "custos_url", "orcha_url", "orcha_audience", "callback_url", "refresh", "allow_loopback_http", "default_project"} {
 		r.Sources[key] = "global configuration"
 	}
 	if l.DefaultProject != "" {
@@ -114,6 +117,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 	}{
 		{"TESSERA_ISSUER", "issuer", &r.Issuer}, {"TESSERA_CLIENT_ID", "client_id", &r.ClientID},
 		{"TESSERA_CUSTOS_AUDIENCE", "custos_audience", &r.Audience}, {"TESSERA_CUSTOS_URL", "custos_url", &r.CustosURL},
+		{"TESSERA_ORCHA_URL", "orcha_url", &r.OrchaURL}, {"TESSERA_ORCHA_AUDIENCE", "orcha_audience", &r.OrchaAudience},
 		{"TESSERA_CALLBACK_URL", "callback_url", &r.CallbackURL}, {"TESSERA_PROJECT", "default_project", &r.DefaultProject},
 	}
 	for _, o := range overrides {
@@ -127,6 +131,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 	}
 	r.Issuer = strings.TrimRight(r.Issuer, "/") + "/"
 	r.CustosURL = strings.TrimRight(r.CustosURL, "/")
+	r.OrchaURL = strings.TrimRight(r.OrchaURL, "/")
 	return r, nil
 }
 func Loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
@@ -135,7 +140,20 @@ func SafeURL(raw string, allowHTTP bool) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Scheme == "https" || (allowHTTP && u.Scheme == "http" && Loopback(u.Hostname())))
 }
 func Validate(p Profile) error {
-	if strings.TrimSpace(p.ClientID) == "" || strings.TrimSpace(p.Audience) == "" || !SafeURL(p.Issuer, p.AllowLoopbackHTTP) || !SafeURL(p.CustosURL, p.AllowLoopbackHTTP) {
+	if strings.TrimSpace(p.ClientID) == "" || !SafeURL(p.Issuer, p.AllowLoopbackHTTP) {
+		return invalid()
+	}
+	configured := false
+	for _, connection := range []struct{ endpoint, audience string }{{p.CustosURL, p.Audience}, {p.OrchaURL, p.OrchaAudience}} {
+		if connection.endpoint == "" && connection.audience == "" {
+			continue
+		}
+		if strings.TrimSpace(connection.audience) == "" || !SafeURL(connection.endpoint, p.AllowLoopbackHTTP) {
+			return invalid()
+		}
+		configured = true
+	}
+	if !configured {
 		return invalid()
 	}
 	u, e := url.Parse(p.CallbackURL)
@@ -185,4 +203,28 @@ func SaveProfile(path, name string, p Profile) error {
 		return invalid()
 	}
 	return nil
+}
+
+// ForService selects a configured connection without rewriting the profile or its other services.
+func (r Resolved) ForService(service string) (Resolved, error) {
+	if service != "custos" && service != "orcha" {
+		return r, output.Fail(1, "validation", "Unsupported service.", "Choose custos or orcha.")
+	}
+	r.Service = service
+	if r.Endpoint() == "" || strings.TrimSpace(r.TokenAudience()) == "" {
+		return r, output.Fail(1, "validation", "Selected service is not configured in this profile.", "Set the service URL and audience explicitly using config profiles set; no audience or endpoint is inferred.")
+	}
+	return r, nil
+}
+func (r Resolved) Endpoint() string {
+	if r.Service == "orcha" {
+		return r.OrchaURL
+	}
+	return r.CustosURL
+}
+func (r Resolved) TokenAudience() string {
+	if r.Service == "orcha" {
+		return r.OrchaAudience
+	}
+	return r.Audience
 }
