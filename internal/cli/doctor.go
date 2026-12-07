@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tesserahq/tessera-cli/internal/custos"
+	"github.com/tesserahq/tessera-cli/internal/modela"
 	"github.com/tesserahq/tessera-cli/internal/orcha"
 	"github.com/tesserahq/tessera-cli/internal/output"
 	"github.com/tesserahq/tessera-cli/internal/pagination"
@@ -14,7 +15,7 @@ import (
 
 func (a *app) doctorCommand() *cobra.Command {
 	var service string
-	c := command("doctor", "Check readiness and a harmless authenticated service read separately", "global", "read-only", "tessera doctor --service orcha --agent\ntessera doctor --service custos --agent", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
+	c := command("doctor", "Check readiness and a harmless authenticated service read separately", "global", "read-only", "tessera doctor --service orcha --agent\ntessera doctor --service custos --agent\ntessera doctor --service modela --agent", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
 		p, err := a.resolveService(service)
 		checks := map[string]any{}
 		fail := func(err error) error {
@@ -50,7 +51,16 @@ func (a *app) doctorCommand() *cobra.Command {
 		var ready func(context.Context) error
 		var read func(context.Context, string) error
 		options := pagination.Options{Page: 1, Size: 1, MaxItems: 1}
-		if service == "sendly" {
+		switch service {
+		case "modela":
+			client := modela.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
+			ready = client.Ready
+			read = func(ctx context.Context, token string) error {
+				client.Token = token
+				_, _, err := client.List(ctx, modela.ModelConfigs.Path, nil, options, modela.ModelConfigs.Valid)
+				return err
+			}
+		case "sendly":
 			client := sendly.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
 			ready = client.Ready
 			read = func(ctx context.Context, token string) error {
@@ -58,7 +68,7 @@ func (a *app) doctorCommand() *cobra.Command {
 				_, _, err := client.Templates(ctx, pagination.Options{Page: 1, Size: 1, MaxItems: 1}, nil)
 				return err
 			}
-		} else if service == "orcha" {
+		case "orcha":
 			client := orcha.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
 			ready = client.Ready
 			read = func(ctx context.Context, token string) error {
@@ -66,7 +76,7 @@ func (a *app) doctorCommand() *cobra.Command {
 				_, _, err := client.Workflows(ctx, options)
 				return err
 			}
-		} else {
+		default:
 			client := custos.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
 			ready = client.Ready
 			read = func(ctx context.Context, token string) error {
@@ -88,6 +98,6 @@ func (a *app) doctorCommand() *cobra.Command {
 		}
 		return a.success(checks, service, p.Name, "global", nil)
 	})
-	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos, orcha, or sendly)")
+	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos, orcha, sendly, or modela)")
 	return c
 }

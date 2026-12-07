@@ -23,6 +23,8 @@ type Profile struct {
 	OrchaAudience     string `json:"orcha_audience,omitempty"`
 	SendlyURL         string `json:"sendly_url,omitempty"`
 	SendlyAudience    string `json:"sendly_audience,omitempty"`
+	ModelaURL         string `json:"modela_url,omitempty"`
+	ModelaAudience    string `json:"modela_audience,omitempty"`
 	CallbackURL       string `json:"callback_url"`
 	Refresh           bool   `json:"refresh"`
 	AllowLoopbackHTTP bool   `json:"allow_loopback_http"`
@@ -106,7 +108,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 		return Resolved{}, output.Fail(1, "validation", "Selected profile is not configured.", "Run tessera config profiles set <name> --file profile.json.")
 	}
 	r := Resolved{Name: name, Profile: p, Sources: map[string]string{"profile": source}}
-	for _, key := range []string{"issuer", "client_id", "custos_audience", "custos_url", "orcha_url", "orcha_audience", "sendly_url", "sendly_audience", "callback_url", "refresh", "allow_loopback_http", "default_project"} {
+	for _, key := range []string{"issuer", "client_id", "custos_audience", "custos_url", "orcha_url", "orcha_audience", "sendly_url", "sendly_audience", "modela_url", "modela_audience", "callback_url", "refresh", "allow_loopback_http", "default_project"} {
 		r.Sources[key] = "global configuration"
 	}
 	if l.DefaultProject != "" {
@@ -121,6 +123,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 		{"TESSERA_CUSTOS_AUDIENCE", "custos_audience", &r.Audience}, {"TESSERA_CUSTOS_URL", "custos_url", &r.CustosURL},
 		{"TESSERA_ORCHA_URL", "orcha_url", &r.OrchaURL}, {"TESSERA_ORCHA_AUDIENCE", "orcha_audience", &r.OrchaAudience},
 		{"TESSERA_SENDLY_URL", "sendly_url", &r.SendlyURL}, {"TESSERA_SENDLY_AUDIENCE", "sendly_audience", &r.SendlyAudience},
+		{"TESSERA_MODELA_URL", "modela_url", &r.ModelaURL}, {"TESSERA_MODELA_AUDIENCE", "modela_audience", &r.ModelaAudience},
 		{"TESSERA_CALLBACK_URL", "callback_url", &r.CallbackURL}, {"TESSERA_PROJECT", "default_project", &r.DefaultProject},
 	}
 	for _, o := range overrides {
@@ -136,6 +139,7 @@ func Resolve(path, localPath, selected string, getenv func(string) string) (Reso
 	r.CustosURL = strings.TrimRight(r.CustosURL, "/")
 	r.OrchaURL = strings.TrimRight(r.OrchaURL, "/")
 	r.SendlyURL = strings.TrimRight(r.SendlyURL, "/")
+	r.ModelaURL = strings.TrimRight(r.ModelaURL, "/")
 	return r, nil
 }
 func Loopback(host string) bool { ip := net.ParseIP(host); return ip != nil && ip.IsLoopback() }
@@ -148,7 +152,7 @@ func Validate(p Profile) error {
 		return invalid()
 	}
 	configured := false
-	for _, connection := range []struct{ endpoint, audience string }{{p.CustosURL, p.Audience}, {p.OrchaURL, p.OrchaAudience}, {p.SendlyURL, p.SendlyAudience}} {
+	for _, connection := range []struct{ endpoint, audience string }{{p.CustosURL, p.Audience}, {p.OrchaURL, p.OrchaAudience}, {p.SendlyURL, p.SendlyAudience}, {p.ModelaURL, p.ModelaAudience}} {
 		if connection.endpoint == "" && connection.audience == "" {
 			continue
 		}
@@ -211,8 +215,8 @@ func SaveProfile(path, name string, p Profile) error {
 
 // ForService selects a configured connection without rewriting the profile or its other services.
 func (r Resolved) ForService(service string) (Resolved, error) {
-	if service != "custos" && service != "orcha" && service != "sendly" {
-		return r, output.Fail(1, "validation", "Unsupported service.", "Choose custos, orcha, or sendly.")
+	if service != "custos" && service != "orcha" && service != "sendly" && service != "modela" {
+		return r, output.Fail(1, "validation", "Unsupported service.", "Choose custos, orcha, sendly, or modela.")
 	}
 	r.Service = service
 	if r.Endpoint() == "" || strings.TrimSpace(r.TokenAudience()) == "" {
@@ -221,19 +225,23 @@ func (r Resolved) ForService(service string) (Resolved, error) {
 	return r, nil
 }
 func (r Resolved) Endpoint() string {
-	if r.Service == "orcha" {
+	switch r.Service {
+	case "orcha":
 		return r.OrchaURL
-	}
-	if r.Service == "sendly" {
+	case "modela":
+		return r.ModelaURL
+	case "sendly":
 		return r.SendlyURL
 	}
 	return r.CustosURL
 }
 func (r Resolved) TokenAudience() string {
-	if r.Service == "orcha" {
+	switch r.Service {
+	case "orcha":
 		return r.OrchaAudience
-	}
-	if r.Service == "sendly" {
+	case "modela":
+		return r.ModelaAudience
+	case "sendly":
 		return r.SendlyAudience
 	}
 	return r.Audience
