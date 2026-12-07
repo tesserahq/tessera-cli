@@ -229,8 +229,9 @@ func (a *app) configCommands() *cobra.Command {
 }
 func (a *app) authCommands() *cobra.Command {
 	root := group("auth", "Manage a local Auth0 session")
+	root.Long = "One login is stored per profile and Auth0 audience. It covers every service in the profile that shares that audience, but only at the URLs configured when you logged in: after adding a service or changing a URL, log in again to approve it. Services with a different audience need their own login. TESSERA_TOKEN bypasses stored sessions."
 	var service string
-	root.PersistentFlags().StringVar(&service, "service", "custos", "Audience/service (custos, orcha, sendly, modela, or looply)")
+	root.PersistentFlags().StringVar(&service, "service", "custos", "Service whose audience to use (custos, orcha, sendly, modela, or looply); covers every service sharing it")
 	check := func() (config.Resolved, error) { return a.resolveService(service) }
 	var loginTimeout time.Duration
 	login := command("login", "Log in interactively with Auth0 PKCE", "local", "opens browser and stores credentials in OS keyring", "tessera auth login --profile staging", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
@@ -249,7 +250,7 @@ func (a *app) authCommands() *cobra.Command {
 		if e = a.manager.Login(ctx, p); e != nil {
 			return e
 		}
-		return a.success(map[string]any{"logged_in": true, "source": "keyring", "authorization_verified": false}, "auth", p.Name, "local", map[string]any{"audience_service": service})
+		return a.success(map[string]any{"logged_in": true, "source": "keyring", "covered_services": auth.Services(p), "authorization_verified": false}, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	})
 	login.Flags().DurationVar(&loginTimeout, "login-timeout", 2*time.Minute, "Maximum browser/callback wait (at most 10m)")
 	root.AddCommand(login)
@@ -264,15 +265,16 @@ func (a *app) authCommands() *cobra.Command {
 		}
 		return a.success(s, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	}))
-	root.AddCommand(command("logout", "Remove this profile/audience's stored credentials", "local", "deletes local keyring session", "tessera auth logout --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
+	root.AddCommand(command("logout", "Remove this profile/audience's stored credentials", "local", "deletes local keyring sessions for every service sharing the audience", "tessera auth logout --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		p, e := check()
 		if e != nil {
 			return e
 		}
-		if e = a.manager.Logout(p); e != nil {
+		services, e := a.manager.Logout(p)
+		if e != nil {
 			return e
 		}
-		return a.success(map[string]any{"logged_out": true, "notice": "Clears local credentials only; does not revoke supplied tokens, log out other applications, or end service-side sessions."}, "auth", p.Name, "local", map[string]any{"audience_service": service})
+		return a.success(map[string]any{"logged_out": true, "services": services, "notice": "Clears local credentials for every listed service (they share one Auth0 audience); does not revoke supplied tokens, log out other applications, or end service-side sessions."}, "auth", p.Name, "local", map[string]any{"audience_service": service})
 	}))
 	return root
 }

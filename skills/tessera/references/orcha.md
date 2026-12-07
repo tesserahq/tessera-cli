@@ -11,7 +11,7 @@ tessera orcha workflows executions list <workflow-uuid> --profile staging --agen
 tessera orcha nodes categories list --profile staging --agent
 ```
 
-Orcha reads require an explicitly configured `orcha_url` and `orcha_audience`. Do not infer either from Custos or the hostname. Use `tessera auth login --service orcha --profile <name>` interactively, or a supplied token for the selected Orcha audience. Sessions remain bound to profile, issuer, client, audience, and destination; a Custos session is not reused automatically for a different endpoint, even if the configured audience is the same. `auth status/logout --service orcha` selects only the Orcha binding. Do not retrieve, print, or persist tokens yourself.
+Orcha reads require an explicitly configured `orcha_url` and `orcha_audience`. Do not infer either from Custos or the hostname. Use `tessera auth login --service orcha --profile <name>` interactively, or a supplied token for the selected Orcha audience. A login is shared by every service with the same audience, but only for the URLs approved at login; if Orcha was configured afterwards, the human must log in again. `auth logout --service orcha` clears the session for Orcha's whole audience. Do not retrieve, print, or persist tokens yourself.
 
 These workflow and node routes are **global**. They reject `--project` and `--domain`; a default project does not isolate a workflow. Select a workflow by an exact UUID from the user's request or a list result; names are not selectors. Workflow show preserves the active-version node order supplied by Orcha. Do not sort nodes, infer an alternate graph, or execute a workflow to inspect it.
 

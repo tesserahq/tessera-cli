@@ -1,6 +1,6 @@
 # Looply connection and diagnostics
 
-Configure `looply_url` and `looply_audience` as a pair in a profile, or use `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Do not infer the Auth0 audience from the service URL. Looply has a distinct audience-bound login session:
+Configure `looply_url` and `looply_audience` as a pair in a profile, or use `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Do not infer the Auth0 audience from the service URL. Looply shares the login of any service with the same audience once its URL is approved by a login:
 
 ```sh
 tessera auth login --service looply --profile <profile>

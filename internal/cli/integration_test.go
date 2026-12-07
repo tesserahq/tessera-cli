@@ -448,7 +448,7 @@ func TestPKCELoginCallbackAndRefresh(t *testing.T) {
 		t.Fatal("status exchanged token")
 	}
 	// Force stored expiry; one refresh persists the rotated session and supplies the access token.
-	key := auth.Binding(h.p)
+	key := auth.SessionKey(h.p)
 	s := h.store.sessions[key]
 	s.ExpiresAt = time.Now().Add(-time.Minute)
 	h.store.sessions[key] = s
@@ -608,7 +608,8 @@ func TestSessionBindingAndSuppliedPrecedence(t *testing.T) {
 	}
 	h.env["TESSERA_TOKEN"] = "supplied-fixture"
 	requireCode(t, h, 0, "custos", "roles", "list", "--agent")
-	if h.store.loads != 1 || h.store.saves != 0 {
+	// The stored lookup reads the audience key, then the legacy key; the supplied token reads nothing.
+	if h.store.loads != 2 || h.store.saves != 0 {
 		t.Fatal("override accessed or persisted store")
 	}
 	delete(h.env, "TESSERA_TOKEN")
