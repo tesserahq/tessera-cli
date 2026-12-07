@@ -76,7 +76,7 @@ Global configuration is `$TESSERA_CONFIG` or `<os.UserConfigDir()>/tessera/confi
 
 Resolution order is built-in defaults, global configuration, `.tessera.json` in the current directory, environment, then flags. `--profile` overrides `TESSERA_PROFILE`. Local configuration can contain only `profile` and `default_project`; unknown keys fail, so a repository cannot silently redirect stored credentials. A local file may select only an already configured profile. The optional default project is retained as configuration for later slices; current Custos definition reads remain global and reject `--project`/`--domain`.
 
-Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
+Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, `TESSERA_MODELA_URL`, `TESSERA_MODELA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and Custos destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
 
 ## Authenticate
 
@@ -357,9 +357,30 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 | 7 | API/unexpected response |
 | 8 | Failed/partial operation; for permission add, created but not verified |
 
+## Manage Modela
+
+Add the Modela pair to a profile (both or neither): `"modela_url": "https://modela.staging.example", "modela_audience": "approved-modela-api-audience"`. Then:
+
+```sh
+./bin/tessera auth login --service modela --profile staging
+./bin/tessera doctor --service modela --profile staging --agent
+./bin/tessera modela model-configs list --profile staging --agent
+./bin/tessera modela model-configs create --file config.json --profile staging --agent
+./bin/tessera modela model-configs mcp-servers attach <config-uuid> --server <mcp-server-uuid> --agent
+./bin/tessera modela system-prompts versions create support --content-file prompt.md --note "Tone" --agent
+./bin/tessera modela credentials create --file credential.json --agent   # secrets only via file/stdin
+./bin/tessera modela knowledge-documents create --title Handbook --content-file handbook.md --agent
+./bin/tessera modela providers catalog-changes list --reviewed false --agent
+./bin/tessera modela usage costs --group-by model --start-date 2026-11-01 --end-date 2026-11-30 --agent
+```
+
+The tree covers model configs (with types and MCP attachments), system prompts and versions, MCP servers and tool catalogs, credentials and their types, knowledge documents, providers and catalog-change review/check, built-in tools, system settings, completion request history, and cost analytics. It is management only: completion, summarize, scan, and credential reveal are not exposed. All Modela definitions are global (`*` domain) and reject `--project`/`--domain`.
+
+Writes validate input locally, read before updating, refuse no-ops, are sent once, and verify the saved record. Credential secret values are never displayed. Deletes require `--yes`. Modela returns HTTP 500 for duplicate prompt names and MCP `server_id`s, which the CLI reports as `uncertain` rather than retrying. See `tessera modela --help --agent`, the [Modela skill reference](skills/tessera/references/modela.md), and [acceptance](docs/acceptance/modela.md); live acceptance waits on #20.
+
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.7.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.10.0) with [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references cover this command tree. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 
