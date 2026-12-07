@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Sendly template/layout inspection and inline preview are available in the current source; email sending remains a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Current source includes Sendly template/layout management, preview, single-email sends, and email inspection; the published Homebrew preview does not. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -251,7 +251,7 @@ The shared `--timeout` bounds execution HTTP waiting (default 30s, greater than 
 
 See the [opt-in no-op staging demo and deployment inputs](docs/acceptance/issue-10.md). Routine tests and doctor never run live workflows. Publishing remains deferred.
 
-## Inspect Sendly content and preview inline email
+## Manage Sendly content, preview, and inspect email
 
 Configure `sendly_url` and `sendly_audience` explicitly in a profile (or set `TESSERA_SENDLY_URL` and `TESSERA_SENDLY_AUDIENCE`). Then log in for the Sendly audience and inspect global content:
 
@@ -289,7 +289,19 @@ Create or update global Sendly content with one JSON file/stdin. Templates requi
 ./bin/tessera sendly layouts create --file standard.json --profile staging --agent
 ```
 
-See the [Sendly skill reference](skills/tessera/references/sendly.md). The published Homebrew preview does not include these source commands.
+Send exactly one email using one inline body or a saved template. The selected project comes from `--project`, the JSON `project_id`, or the profile's `default_project`. Supply a designated test recipient for live acceptance only.
+
+```json
+{"to":["designated-test-recipient@example.test"],"from_email":"sender@example.test","subject":"Hello","html":"<p>Hello ${name}</p>","template_variables":{"name":"Ada"}}
+```
+
+```sh
+./bin/tessera sendly emails send --project <project-uuid> --file email.json --profile staging --agent
+./bin/tessera sendly emails list --project <project-uuid> --status delivered --tag transactional --profile staging --agent
+./bin/tessera sendly emails show <email-uuid> --project <project-uuid> --profile staging --agent
+```
+
+The send command rejects more than one `to` address and nonempty `cc`/`bcc`. It sends one request and never retries, even when `idempotency_key` is provided. A failed record under HTTP 200 exits 8 and retains the returned record; `sent` means the provider accepted it, not that it was delivered. A timeout is uncertain: inspect recent records in the project before deciding whether to send again. Email list/show require a resolved project and preserve pagination/events. See the [Sendly skill reference](skills/tessera/references/sendly.md). The published Homebrew preview does not include these source commands.
 
 ## Add a permission to a role
 

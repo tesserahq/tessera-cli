@@ -24,10 +24,11 @@ func (a *app) sendlyClient(ctx context.Context) (sendly.Client, config.Resolved,
 	return sendly.Client{HTTP: transport.Client(a.o.HTTP, a.timeout), BaseURL: p.Endpoint(), Token: token}, p, nil
 }
 func (a *app) sendlyCommands() *cobra.Command {
-	root := group("sendly", "Inspect Sendly templates/layouts and preview inline email content")
+	root := group("sendly", "Manage Sendly content, preview messages, send one email, and inspect delivery events")
 	templates := group("templates", "Inspect global templates and tags")
 	layouts := group("layouts", "Inspect global layouts")
 	root.AddCommand(templates, layouts)
+	root.AddCommand(a.sendlyEmailCommands())
 	addList := func(parent *cobra.Command, kind string) {
 		o := pagination.Options{}
 		var tags []string
