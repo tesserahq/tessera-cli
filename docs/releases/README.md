@@ -2,7 +2,7 @@
 
 The Homebrew formula belongs in the existing public `tesserahq/homebrew-tap` repository as `Formula/tessera.rb`. Do not create a separate Tessera tap or change the Floppy formula.
 
-The initial `v0.1.0-beta.1` is an installable preview of issue #3, bringing forward only the distribution portion of #14. It does not complete #14 or establish live Auth0/staging acceptance. `v0.1.0-beta.2` ships the Custos, Orcha, Sendly, and Modela command slices, verified against fixtures; live staging acceptance is still pending. `v0.1.0-beta.3` adds `tessera skills` and Looply connectivity. Do not mark the initial full release complete until its dependent service slices and acceptance checks are finished.
+The initial `v0.1.0-beta.1` is an installable preview of issue #3, bringing forward only the distribution portion of #14. It does not complete #14 or establish live Auth0/staging acceptance. `v0.1.0-beta.2` ships the Custos, Orcha, Sendly, and Modela command slices, verified against fixtures; live staging acceptance is still pending. `v0.1.0-beta.3` adds `tessera skills` and Looply connectivity. `v0.1.0-beta.4` shares one login across services with the same Auth0 audience. Do not mark the initial full release complete until its dependent service slices and acceptance checks are finished.
 
 ## Release procedure
 
