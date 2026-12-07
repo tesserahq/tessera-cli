@@ -276,7 +276,20 @@ Preview inline content with one JSON file/stdin. The input supports required `ht
 ./bin/tessera sendly render --file preview.json --profile staging --agent
 ```
 
-See the [Sendly skill reference](skills/tessera/references/sendly.md). Email send and content writes remain later issues; the published Homebrew preview does not include these source commands.
+Create or update global Sendly content with one JSON file/stdin. Templates require `alias`, `subject`, and `html`; layouts require `alias` and `html`. Updates use PATCH and preserve omitted fields. Explicit `null` clears nullable fields; for example, `{"layout_id":null}` unlinks a template from its layout. Deletes require `--yes`, and writes are read back for verification. A reported verification failure may follow a completed write, so inspect `error.meta.saved_record` or read the record before trying again. Content management never sends email.
+
+```json
+{"alias":"welcome","subject":"Welcome","html":"<p>Hello</p>","tags":["transactional"]}
+```
+
+```sh
+./bin/tessera sendly templates create --file welcome.json --profile staging --agent
+./bin/tessera sendly templates update <template-uuid> --file edits.json --profile staging --agent
+./bin/tessera sendly templates delete <template-uuid> --yes --profile staging --agent
+./bin/tessera sendly layouts create --file standard.json --profile staging --agent
+```
+
+See the [Sendly skill reference](skills/tessera/references/sendly.md). The published Homebrew preview does not include these source commands.
 
 ## Add a permission to a role
 

@@ -80,6 +80,153 @@ func TestSendlyReadsTagsFiltersAndPreview(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestSendlyContentWritesPatchNormalizeUnlinkAndDelete(t *testing.T) {
+	state := map[string]map[string]any{"/sendly/templates/" + templateID: {"id": templateID, "alias": "old-name", "name": "Old", "subject": "Old subject", "html": "<p>old</p>", "from_email": nil, "reply_to": nil, "layout_id": layoutID, "tags": []any{"old"}}}
+	calls := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer sendly-fixture-token" {
+			t.Error("wrong token")
+		}
+		if r.Method == "GET" {
+			if v, ok := state[r.URL.Path]; ok {
+				_ = json.NewEncoder(w).Encode(v)
+			} else {
+				w.WriteHeader(404)
+			}
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == "/sendly/templates" {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["alias"] != "Welcome Email" || len(body["tags"].([]any)) != 2 {
+				t.Errorf("input not preserved or tags not normalized: %#v", body)
+			}
+			v := map[string]any{"id": templateID, "alias": "welcome-email", "name": nil, "subject": "Hello", "html": "<p>Hi</p>", "from_email": nil, "reply_to": nil, "layout_id": nil, "tags": []any{"one", "two"}}
+			state["/sendly/templates/"+templateID] = v
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(v)
+			return
+		}
+		if r.Method == "PATCH" && r.URL.Path == "/sendly/templates/"+templateID {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if len(body) != 2 || body["layout_id"] != nil || body["tags"] == nil {
+				t.Errorf("PATCH did not preserve partial/null fields: %#v", body)
+			}
+			v := state[r.URL.Path]
+			v["layout_id"] = nil
+			v["tags"] = []any{"new"}
+			_ = json.NewEncoder(w).Encode(v)
+			return
+		}
+		if r.Method == "DELETE" && r.URL.Path == "/sendly/templates/"+templateID {
+			delete(state, r.URL.Path)
+			w.WriteHeader(204)
+			return
+		}
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	h := sendlySetup(t, srv.URL)
+	h.opts.In = strings.NewReader(`{"alias":"Welcome Email","subject":"Hello","html":"<p>Hi</p>","tags":["one"," one ","two"]}`)
+	v := requireCode(t, h, 0, "sendly", "templates", "create", "--file", "-", "--agent")
+	if v["data"] == nil {
+		t.Fatal(v)
+	}
+	h.opts.In = strings.NewReader(`{"layout_id":null,"tags":["new"]}`)
+	v = requireCode(t, h, 0, "sendly", "templates", "update", templateID, "--file", "-", "--agent")
+	if v["data"] == nil {
+		t.Fatal(v)
+	}
+	if len(calls) < 5 || calls[0] != "POST /sendly/templates" || calls[1] != "GET /sendly/templates/"+templateID {
+		t.Fatal(calls)
+	}
+	// Noninteractive delete needs explicit consent; it is not allowed to mutate without it.
+	requireCode(t, h, 1, "sendly", "templates", "delete", templateID, "--agent")
+	requireCode(t, h, 0, "sendly", "templates", "delete", templateID, "--yes", "--agent")
+	if calls[len(calls)-2] != "DELETE /sendly/templates/"+templateID || calls[len(calls)-1] != "GET /sendly/templates/"+templateID {
+		t.Fatal(calls)
+	}
+}
+
+func TestSendlyContentInputRejectsInvalidAndKeepsExplicitNull(t *testing.T) {
+	for _, in := range []string{`{"alias":"ok","subject":"s","html":"h","unknown":true}`, `{"alias":"ok","subject":null,"html":"h"}`, `{"alias":"ok","subject":"s","html":"h","tags":[" "]}`, `{"alias":"ok","subject":"s","html":"h","layout_id":"bad"}`, `[]`, `{"alias":"ok"}`} {
+		h := sendlySetup(t, "https://sendly.invalid")
+		h.store.fail = true
+		h.opts.In = strings.NewReader(in)
+		requireCode(t, h, 1, "sendly", "templates", "create", "--file", "-", "--agent")
+	}
+}
+
+func TestSendlyContentConflictAndMissingRecordDoNotRepeatWrites(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/sendly/templates/"+templateID {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		if r.Method == "GET" {
+			if r.URL.Query().Get("missing") == "1" {
+				w.WriteHeader(404)
+				return
+			}
+			fmt.Fprintf(w, `{"id":"%s","alias":"existing","name":null,"subject":"S","html":"H","from_email":null,"reply_to":null,"layout_id":null,"tags":[]}`, templateID)
+			return
+		}
+		if r.Method == "PATCH" {
+			w.WriteHeader(409)
+			fmt.Fprint(w, `{"detail":"conflict"}`)
+			return
+		}
+		t.Errorf("unexpected mutation %s", r.Method)
+		w.WriteHeader(500)
+	}))
+	defer srv.Close()
+	h := sendlySetup(t, srv.URL)
+	h.opts.In = strings.NewReader(`{"name":"new"}`)
+	requireCode(t, h, 7, "sendly", "templates", "update", templateID, "--file", "-", "--agent")
+	if calls.Load() != 2 {
+		t.Fatalf("conflict was retried or not preflighted: %d", calls.Load())
+	}
+	// An absent target must stop at the preflight GET.
+	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(404) }))
+	defer missing.Close()
+	h = sendlySetup(t, missing.URL)
+	h.opts.In = strings.NewReader(`{"name":"new"}`)
+	before := calls.Load()
+	requireCode(t, h, 2, "sendly", "templates", "update", templateID, "--file", "-", "--agent")
+	if calls.Load() != before+1 {
+		t.Fatal("missing record attempted a write")
+	}
+}
+
+func TestSendlyLayoutCreateUsesGlobalLayoutRoutes(t *testing.T) {
+	calls := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.URL.Path != "/sendly/layouts" && r.URL.Path != "/sendly/layouts/"+layoutID {
+			t.Errorf("unexpected route %s", r.URL.Path)
+			w.WriteHeader(404)
+			return
+		}
+		if r.Method == "POST" {
+			w.WriteHeader(201)
+		}
+		fmt.Fprintf(w, `{"id":"%s","alias":"standard","name":null,"html":"<main></main>"}`, layoutID)
+	}))
+	defer srv.Close()
+	h := sendlySetup(t, srv.URL)
+	h.opts.In = strings.NewReader(`{"alias":"Standard","html":"<main></main>"}`)
+	v := requireCode(t, h, 0, "sendly", "layouts", "create", "--file", "-", "--agent")
+	if v["data"] == nil || len(calls) != 2 || calls[0] != "POST /sendly/layouts" || calls[1] != "GET /sendly/layouts/"+layoutID {
+		t.Fatalf("layout create/readback failed: %#v %v", v, calls)
+	}
+}
 func TestSendlyRenderValidationOffline(t *testing.T) {
 	var requests atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1) }))
@@ -88,9 +235,9 @@ func TestSendlyRenderValidationOffline(t *testing.T) {
 	h.store.fail = true
 	for _, input := range []string{`{}`, `{"html":3}`, `{"html":"x","template_id":"abc"}`, `{"html":"x","layout_id":"` + layoutID + `","layout_alias":"foo"}`, `{"html":"x","layout_id":"invalid"}`, `{"html":"x","template_variables":[]}`, `{"html":"x","template_variables":null}`, `{"html":"x","subject":null}`, `{"html":"x","unknown":true}`, `{"html":"x"}{}`, `null`, `[]`} {
 		h.opts.In = strings.NewReader(input)
-        t.Run(input,func(t *testing.T){
-		requireCode(t, h, 1, "sendly", "render", "--file", "-", "--agent")
-        })
+		t.Run(input, func(t *testing.T) {
+			requireCode(t, h, 1, "sendly", "render", "--file", "-", "--agent")
+		})
 	}
 	if requests.Load() != 0 || h.store.loads != 0 {
 		t.Fatal("invalid preview contacted auth/service")

@@ -72,6 +72,15 @@ func (a *app) sendlyCommands() *cobra.Command {
 	}
 	addList(templates, "templates")
 	addList(layouts, "layouts")
+	for _, kind := range []string{"templates", "layouts"} {
+		parent := templates
+		if kind == "layouts" {
+			parent = layouts
+		}
+		for _, operation := range []string{"create", "update", "delete"} {
+			parent.AddCommand(a.sendlyContentCommand(kind, operation))
+		}
+	}
 	addShow := func(parent *cobra.Command, kind, fields string) {
 		c := command("show <uuid>", "Show one global "+kind, "global", "read-only", "tessera sendly "+kind+" show <uuid> --agent", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 			if !sendly.ValidID(args[0]) {
@@ -139,6 +148,77 @@ func (a *app) sendlyCommands() *cobra.Command {
 	render.Annotations["input_format"] = "one JSON object: html, optional subject, template_variables, and one optional layout_id or layout_alias; template_id unsupported"
 	root.AddCommand(render)
 	return root
+}
+
+func (a *app) sendlyContentCommand(kind, operation string) *cobra.Command {
+	var files []string
+	var yes bool
+	resource := strings.TrimSuffix(kind, "s")
+	use := operation + " <uuid>"
+	args := cobra.ExactArgs(1)
+	if operation == "create" {
+		use = "create"
+		args = cobra.NoArgs
+	}
+	example := "tessera sendly " + kind + " " + use
+	if operation == "delete" {
+		example += " --yes"
+	} else {
+		example += " --file " + resource + ".json"
+	}
+	example += " --agent"
+	c := command(use, "Manage a global Sendly "+resource+" and verify persistence", "global", "writes reusable content; never sends email", example, args, func(cmd *cobra.Command, args []string) error {
+		if operation == "delete" && !yes {
+			return output.Fail(1, "validation", "Sendly content deletion requires --yes.", "Inspect the exact UUID before consenting.")
+		}
+		id := ""
+		if operation != "create" {
+			id = args[0]
+			if !sendly.ValidID(id) {
+				return badSendlyID()
+			}
+		}
+		in := sendly.ContentInput{}
+		if operation != "delete" {
+			if len(files) != 1 || files[0] == "" {
+				return output.Fail(1, "validation", "Exactly one Sendly JSON file/stdin source is required.", "Use --file <path> or --file -.")
+			}
+			raw, err := a.readInput(files[0])
+			if err != nil {
+				return err
+			}
+			in, err = sendly.DecodeContentInput(raw, strings.TrimSuffix(kind, "s"), operation == "create")
+			if err != nil {
+				return err
+			}
+		}
+		client, p, err := a.sendlyClient(cmd.Context())
+		if err != nil {
+			return err
+		}
+		result, err := client.MutateContent(cmd.Context(), strings.TrimSuffix(kind, "s"), operation, id, in)
+		if err != nil {
+			e := *output.AsError(err)
+			meta := map[string]any{"profile": p.Name, "service": "sendly", "operation": "sendly." + kind + "." + operation}
+			if old, ok := e.Meta.(map[string]any); ok {
+				for k, v := range old {
+					meta[k] = v
+				}
+			}
+			e.Meta = meta
+			return &e
+		}
+		return a.success(result.Data, "sendly", p.Name, "global", result.Meta)
+	})
+	if operation == "delete" {
+		c.Flags().BoolVar(&yes, "yes", false, "Required consent for deletion")
+		_ = c.MarkFlagRequired("yes")
+	} else {
+		c.Flags().StringArrayVar(&files, "file", nil, "Exactly one JSON file or - for stdin; repeated sources are rejected")
+		_ = c.MarkFlagRequired("file")
+	}
+	c.Annotations["input_format"] = "one JSON object from --file <path> or --file -; templates: alias, name, subject, html, from_email, reply_to, layout_id, tags; layouts: alias, name, html. Updates use PATCH and preserve omitted fields. Null clears nullable fields including template layout_id. Deletes require --yes. All operations are global; no mail is sent."
+	return c
 }
 func badSendlyID() error {
 	return output.Fail(1, "validation", "A Sendly record UUID is required.", "Use the UUID returned by a list command.")
