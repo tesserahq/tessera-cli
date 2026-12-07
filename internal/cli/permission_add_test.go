@@ -346,7 +346,7 @@ func TestAddPermissionReadBackFailuresPreserveCreatedResult(t *testing.T) {
 			if e["category"] != "verification_failed" || meta["outcome"] != tc.outcome || meta["permission_id"] != fixturePermissionID || created["id"] != fixturePermissionID {
 				t.Fatal(e)
 			}
-			if fmt.Sprint(meta["reconciliation_command"]) != "[tessera custos permissions show "+fixturePermissionID+" --agent]" || !strings.Contains(e["hint"].(string), "Do not repeat") {
+			if fmt.Sprint(meta["reconciliation_command"]) != "[tessera custos permissions show "+fixturePermissionID+" --agent --profile fixture]" || !strings.Contains(e["hint"].(string), "Do not repeat") {
 				t.Fatal(meta)
 			}
 			if tc.mismatch != "" && !strings.Contains(fmt.Sprint(meta["mismatches"]), "field:"+tc.mismatch) {

@@ -143,7 +143,7 @@ func (a *app) addMembershipCommands(root, roles *cobra.Command) {
 		}
 		result, err := client.AddMembership(cmd.Context(), args[0], uid, domain, in["domain_metadata"])
 		if err != nil {
-			return err
+			return custosFailure(err, p)
 		}
 		result.Meta["scope"] = meta
 		return a.success(result.Data, "custos", p.Name, "domain", result.Meta)
@@ -176,7 +176,7 @@ func (a *app) addMembershipCommands(root, roles *cobra.Command) {
 		}
 		result, err := client.RemoveMembership(cmd.Context(), args[0], domain)
 		if err != nil {
-			return err
+			return custosFailure(err, p)
 		}
 		result.Meta["scope"] = meta
 		return a.success(result.Data, "custos", p.Name, "domain", result.Meta)

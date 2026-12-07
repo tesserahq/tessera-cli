@@ -386,7 +386,7 @@ func (a *app) addPermissionCommand() *cobra.Command {
 			}
 			data, e := client.AddRolePermission(cmd.Context(), args[0], in)
 			if e != nil {
-				return e
+				return custosFailure(e, p)
 			}
 			return a.success(data, "custos", p.Name, "global", nil)
 		})

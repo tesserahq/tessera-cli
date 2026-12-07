@@ -36,7 +36,7 @@ func (a *app) addAuthorizationCommands(root, roles *cobra.Command) {
 		}
 		raw, err := client.SyncPolicies(cmd.Context(), args[0], domain)
 		if err != nil {
-			return err
+			return custosFailure(err, p)
 		}
 		return a.success(raw, "custos", p.Name, "domain", map[string]any{"scope": scope})
 	})
@@ -74,7 +74,7 @@ func (a *app) addAuthorizationCommands(root, roles *cobra.Command) {
 		}
 		raw, err := client.CheckAuthorization(cmd.Context(), in)
 		if err != nil {
-			return err
+			return custosFailure(err, p)
 		}
 		return a.success(raw, "custos", p.Name, "domain", map[string]any{"scope": scope})
 	})

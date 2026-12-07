@@ -142,7 +142,7 @@ func (a *app) definitionCommand(role bool, operation string) *cobra.Command {
 			result, err = client.DeletePermission(cmd.Context(), args[0])
 		}
 		if err != nil {
-			return err
+			return custosFailure(err, p)
 		}
 		return a.success(result.Data, "custos", p.Name, "global", result.Meta)
 	}

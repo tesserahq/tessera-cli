@@ -587,3 +587,22 @@ func TestCustosAuthorizationJSONAndMembershipDefaults(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestCustosReconciliationPreservesSelectedProfile(t *testing.T) {
+	f := newCustosFixture()
+	f.writeStatus = 503
+	h, close := completeHarness(t, f)
+	defer close()
+	if err := config.SaveProfile(h.opts.ConfigPath, "selected", h.p.Profile); err != nil {
+		t.Fatal(err)
+	}
+	v := requireCode(t, h, 7, "custos", "roles", "update", "cli-disposable", "--name", "new", "--profile", "selected", "--agent")
+	meta := v["error"].(map[string]any)["meta"].(map[string]any)
+	if meta["profile"] != "selected" {
+		t.Fatal("write error lost selected profile")
+	}
+	argv := meta["reconciliation_command"].([]any)
+	if argv[len(argv)-2] != "--profile" || argv[len(argv)-1] != "selected" {
+		t.Fatal("reconciliation could target a different environment", argv)
+	}
+}

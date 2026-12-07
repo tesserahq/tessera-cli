@@ -31,7 +31,7 @@ go test -race ./...
 - Role creation/read-back, exact-role update, omission preservation, explicit-null description clearing, permission updates, delete consent/204/read-after-delete, saved-record mismatches, failed verification, and no-op updates.
 - File/stdin versus flags, unknown/invalid/null fields, multiple JSON documents, invalid filters, invalid scope, and refusal before credential/network access where locally determinable.
 - User search and role/user membership list paths, pagination, user/membership show, role/user resolution, explicit domain/project/wildcard/default-project propagation, metadata false/zero/large integers, mismatched and legacy-null-domain removal, and read-back failure/mismatch with saved IDs retained.
-- Backend 400/403/404/429/5xx/redirect responses, write timeout, malformed JSON/records, exact mutation counts, preserved HTTP errors, redacted upstream messages, and no hidden follow-up writes or retries.
+- Backend 400/403/404/429/5xx/redirect responses, write timeout, malformed JSON/records, exact mutation counts, selected-profile reconciliation commands, preserved HTTP errors, redacted upstream messages, and no hidden follow-up writes or retries.
 - All policy counters, backend true-success with failed counts, false success, invalid counters, and separate allowed/denied authorization decisions. Query/body echoes and scope conflicts are checked.
 - Offline machine help, executable-level definition/membership/policy/check flows, and regression coverage for earlier Custos and Orcha behavior.
 
