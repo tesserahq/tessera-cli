@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-The `0.1.0-beta.3` preview includes the documented Custos, Orcha, Sendly, and Modela commands, `tessera skills` for installing the agent skill, and Looply profile configuration, audience-specific login, and read-only diagnostics; Looply resource commands are not included ([release notes](docs/releases/v0.1.0-beta.3.md)). Real service use requires your approved connection settings and existing grants; see profile setup below. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+The `0.1.0-beta.4` preview includes the documented Custos, Orcha, Sendly, and Modela commands, `tessera skills` for installing the agent skill, and Looply profile configuration, audience-specific login, and read-only diagnostics; Looply resource commands are not included. One login covers every service that shares an Auth0 audience ([release notes](docs/releases/v0.1.0-beta.4.md)). Real service use requires your approved connection settings and existing grants; see profile setup below. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
