@@ -218,8 +218,15 @@ func SaveProfile(path, name string, p Profile) error {
 }
 
 // ForService selects a configured connection without rewriting the profile or its other services.
+// Services lists every service a profile can configure.
+var Services = []string{"custos", "orcha", "sendly", "modela", "looply"}
+
 func (r Resolved) ForService(service string) (Resolved, error) {
-	if service != "custos" && service != "orcha" && service != "sendly" && service != "modela" && service != "looply" {
+	supported := false
+	for _, s := range Services {
+		supported = supported || s == service
+	}
+	if !supported {
 		return r, output.Fail(1, "validation", "Unsupported service.", "Choose custos, orcha, sendly, modela, or looply.")
 	}
 	r.Service = service
@@ -228,6 +235,28 @@ func (r Resolved) ForService(service string) (Resolved, error) {
 	}
 	return r, nil
 }
+
+// ServiceName reports the selected service; an unset selection means Custos.
+func (r Resolved) ServiceName() string {
+	if r.Service == "" {
+		return "custos"
+	}
+	return r.Service
+}
+
+// AudienceServices maps every configured service that shares r's token audience
+// to its endpoint. One login session for that audience is approved for exactly these.
+func (r Resolved) AudienceServices() map[string]string {
+	out := map[string]string{}
+	for _, name := range Services {
+		s, err := r.ForService(name)
+		if err == nil && s.TokenAudience() == r.TokenAudience() {
+			out[name] = s.Endpoint()
+		}
+	}
+	return out
+}
+
 func (r Resolved) Endpoint() string {
 	switch r.Service {
 	case "orcha":

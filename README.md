@@ -97,11 +97,13 @@ In an interactive terminal:
 ./bin/tessera auth logout --profile staging --agent
 ```
 
-Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. These commands accept `--service custos` (the default) or `--service orcha`; they select the corresponding endpoint/audience binding.
+Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. `--service` (default `custos`; also `orcha`, `sendly`, `modela`, `looply`) selects whose audience to use.
+
+**One login per audience.** A session is stored per profile, issuer, client, and audience. At login it records the URL of every configured service sharing that audience, and a stored token is only sent to those URLs. If you share one audience across services, as most deployments do, one `tessera auth login` covers them all. A service with a different audience needs its own login. Adding a service or changing a URL after login stops credentials from being sent there until you log in again: the CLI fails with exit 3 and the hint to log in, so a mistyped or tampered URL never receives your token. `auth status` reports `session` (`audience`, or `per_service` for a session created before 0.1.0-beta.4), `covered_services`, `approved`, and `needs_login`. Per-service sessions from older versions keep working until they expire or you log in again.
 
 Agents reuse the stored session or receive `TESSERA_TOKEN` through their environment. A supplied bearer token takes precedence for that invocation, never touches the keyring, and is never persisted. Do not put credentials in command arguments or committed files. JWT expiry, issuer, and audience are inspected locally to reject obvious mismatches; the service verifies signatures and authorization. Opaque tokens are passed to the service for validation. Supplied expired tokens cannot be refreshed. Stored sessions refresh when enabled and nearing expiry; there is no anonymous fallback or explicit Identies call.
 
-Credential storage uses macOS Keychain or the OS keyring supported by `go-keyring` (Secret Service on Linux). When unavailable, use supplied-token mode or unlock/configure the keyring; the CLI has no plaintext credential fallback. Status reports local metadata without refreshing or claiming authorization. Logout deletes only this profile/audience/destination's stored session; it does not revoke supplied tokens, log out other applications, or end service-side sessions.
+Credential storage uses macOS Keychain or the OS keyring supported by `go-keyring` (Secret Service on Linux). When unavailable, use supplied-token mode or unlock/configure the keyring; the CLI has no plaintext credential fallback. Status reports local metadata without refreshing or claiming authorization. Logout deletes the stored session for this profile and audience, including older per-service sessions of every service sharing it, and lists those services; it does not revoke supplied tokens, log out other applications, or end service-side sessions.
 
 ## Discover and read Custos
 
@@ -193,7 +195,7 @@ For example, an Orcha-only profile file has this shape:
 ./bin/tessera orcha nodes categories list --profile staging --agent
 ```
 
-Existing Custos sessions keep their original binding. Orcha uses its selected endpoint/audience binding; log in separately for Orcha even if its audience matches Custos. `TESSERA_TOKEN` still overrides the selected service session without persistence and must have the intended audience. `auth logout --service orcha` clears only that binding.
+If `orcha_audience` matches the audience you already logged in with, run `auth login` once more after adding `orcha_url` to approve it; otherwise Orcha needs its own login. `TESSERA_TOKEN` still overrides the stored session without persistence and must have the intended audience.
 
 Workflow and node operations are **global** and reject `--project`/`--domain`. Workflow selectors must be exact UUIDs, not names. Show includes active-version nodes in the server's order, preserving node parameters and nullable fields. Use `--fields` for supported top-level workflow/history fields while keeping envelope metadata.
 
@@ -391,11 +393,11 @@ Writes validate input locally, read before updating, refuse no-ops, are sent onc
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.13.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references covers this command tree. Install or refresh it with `tessera skills install` (see the Homebrew section); release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.14.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), and [Modela](skills/tessera/references/modela.md) references covers this command tree. Install or refresh it with `tessera skills install` (see the Homebrew section); release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 ## Configure Looply connectivity
 
-Looply profiles use an explicit `looply_url` and `looply_audience` pair, or `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Add both fields to the existing profile JSON before saving it with `tessera config profiles set`; that command replaces the named profile, so keep its existing Custos/Orcha/Sendly/Modela values too. Looply authentication has a separate audience-bound session.
+Looply profiles use an explicit `looply_url` and `looply_audience` pair, or `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Add both fields to the existing profile JSON before saving it with `tessera config profiles set`; that command replaces the named profile, so keep its existing Custos/Orcha/Sendly/Modela values too. Looply shares the login session of any service with the same audience; log in again after adding it to approve its URL.
 
 ```sh
 tessera auth login --service looply --profile linden
