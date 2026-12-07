@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). Orcha workflow definition management from [issue #9](https://github.com/tesserahq/tessera-cli/issues/9) is also implemented. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). Orcha workflow definition management from [issue #9](https://github.com/tesserahq/tessera-cli/issues/9) and execution from [issue #10](https://github.com/tesserahq/tessera-cli/issues/10) are also implemented. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -192,7 +192,7 @@ Workflow and execution-history lists use the same page/size and bounded `--all -
 
 Node discovery preserves the backend's non-paginated wrapper: `data:{"items":[...]}`. Categories include their node kinds and metadata such as version, properties, defaults, and credential requirements. No pagination counters or page/all flags are invented for this route.
 
-`doctor --service orcha` checks `/readyz` without a token and then an authenticated workflow list with `page=1&size=1`; it reports readiness, local authentication, and authorization/read failures separately. It never writes, executes, or reruns anything. Workflow execution remains a later slice (#10).
+`doctor --service orcha` checks `/readyz` without a token and then an authenticated workflow list with `page=1&size=1`; it reports readiness, local authentication, and authorization/read failures separately. It never writes, executes, or reruns anything.
 
 See [issue #8 verification and deployment inputs](docs/acceptance/issue-8.md).
 
@@ -229,6 +229,27 @@ Event triggers require 1–20 unique nonempty strings after trimming; legacy `ev
 Create/update return `data.workflow` including nodes and `data.persistence_verified:true` after read-back. Delete requires `--yes`, handles the server's 204, and verifies a subsequent 404. These commands never execute workflows. They do not retry writes. A timeout does not prove rollback; follow `error.meta.reconciliation_command` before deciding on another write. A known saved record remains in `error.meta.saved_workflow` if verification fails (exit 8). Metadata-only updates also verify graph/version preservation.
 
 See [issue #9 verification and live acceptance inputs](docs/acceptance/issue-9.md). Publishing is deferred; the Homebrew preview above does not yet include these commands.
+
+## Execute an Orcha workflow
+
+Execute only an exact observed workflow UUID within the requested scope. The operation is global and can perform the workflow nodes' external side effects. Provide one JSON file or stdin input, for example:
+
+```json
+{"initial_data":{"message":"Example","enabled":false,"count":0},"manual":false}
+```
+
+```sh
+./bin/tessera orcha workflows execute <workflow-uuid> --file input.json --timeout 2m --profile staging --agent
+./bin/tessera orcha workflows executions list <workflow-uuid> --profile staging --agent
+```
+
+`initial_data` accepts an object or null. Omitted, null, and empty objects are preserved in the request, but Orcha treats all three as absent and falls back to the trigger's configured `event_test_payload`. `manual` defaults to false. Set it explicitly to true in JSON or use `--manual` to bypass the inactive-workflow restriction. Conflicting JSON/flag values fail locally; an inactive-workflow rejection never triggers an automatic manual override.
+
+The route returns synchronously: success contains the full `data.workflow_id`, `status`, `trigger_event`, `node_results`, and `error_message`. Only `completed` with at least one node, all node statuses `success`, and no reported errors establishes success. A failed operation under HTTP 200 exits 8 and preserves the full result in `error.meta.result`. Unknown statuses or contradictory results also exit 8; malformed results exit 7. Failed history records remain successful reads.
+
+The shared `--timeout` bounds execution HTTP waiting (default 30s, greater than zero and at most 5m). Ctrl-C cancels client waiting. Timeout/cancellation does not prove that the server stopped or rolled back; the command never retries, polls, or reruns. Follow `meta.reconciliation_command` (or `error.meta.reconciliation_command`) for a read-only history query bound to the selected profile. The synchronous response supplies no execution ID, so do not equate the newest history record with this invocation without checking it.
+
+See the [opt-in no-op staging demo and deployment inputs](docs/acceptance/issue-10.md). Routine tests and doctor never run live workflows. Publishing remains deferred.
 
 ## Add a permission to a role
 
@@ -286,7 +307,7 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.5.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.6.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 

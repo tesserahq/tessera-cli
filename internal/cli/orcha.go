@@ -26,7 +26,7 @@ func (a *app) orchaClient(ctx context.Context) (orcha.Client, config.Resolved, e
 	return orcha.Client{HTTP: transport.Client(a.o.HTTP, a.timeout), BaseURL: p.Endpoint(), Token: token}, p, nil
 }
 func (a *app) orchaCommands() *cobra.Command {
-	root := group("orcha", "Manage global Orcha definitions and inspect history and node kinds")
+	root := group("orcha", "Manage and execute global Orcha workflows and inspect history and node kinds")
 	workflows := group("workflows", "Manage global workflow definitions")
 	executions := group("executions", "Inspect stored execution history without executing workflows")
 	nodes := group("nodes", "Discover global node metadata")
@@ -35,7 +35,7 @@ func (a *app) orchaCommands() *cobra.Command {
 	for _, operation := range []string{"create", "update", "delete"} {
 		workflows.AddCommand(a.workflowDefinitionCommand(operation))
 	}
-	workflows.AddCommand(executions)
+	workflows.AddCommand(executions, a.workflowExecuteCommand())
 	nodes.AddCommand(categories)
 	for _, history := range []bool{false, true} {
 		o := pagination.Options{}
