@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Sendly is a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Sendly template/layout inspection and inline preview are available in the current source; email sending remains a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -155,7 +155,7 @@ Acknowledged writes are verified by supported reads. Failed verification exits 8
 
 ## Inspect Orcha workflows and history
 
-Orcha reads use explicit `orcha_url` and `orcha_audience` profile fields. They can be added alongside the existing Custos pair, or used in an Orcha-only profile. The shared `issuer`, public `client_id`, `callback_url`, `refresh`, and loopback settings still apply. At least one complete service URL/audience pair is required; partially configured pairs fail validation. No audience is inferred, including when both services use the same audience.
+Orcha reads use explicit `orcha_url` and `orcha_audience` profile fields. They can be added alongside the existing Custos pair, or used in an Orcha-only profile. The shared `issuer`, public `client_id`, `callback_url`, `refresh`, and loopback settings still apply. At least one complete service URL/audience pair is required; partially configured pairs fail validation. Sendly uses explicit `sendly_url` and `sendly_audience` fields or `TESSERA_SENDLY_URL` and `TESSERA_SENDLY_AUDIENCE`; no destination or audience is inferred. No audience is inferred, including when both services use the same audience.
 
 For example, an Orcha-only profile file has this shape:
 
@@ -251,6 +251,33 @@ The shared `--timeout` bounds execution HTTP waiting (default 30s, greater than 
 
 See the [opt-in no-op staging demo and deployment inputs](docs/acceptance/issue-10.md). Routine tests and doctor never run live workflows. Publishing remains deferred.
 
+## Inspect Sendly content and preview inline email
+
+Configure `sendly_url` and `sendly_audience` explicitly in a profile (or set `TESSERA_SENDLY_URL` and `TESSERA_SENDLY_AUDIENCE`). Then log in for the Sendly audience and inspect global content:
+
+```sh
+./bin/tessera auth login --service sendly --profile staging
+./bin/tessera sendly templates list --tag transactional --tag welcome --profile staging --agent
+./bin/tessera sendly templates show <template-uuid> --profile staging --agent
+./bin/tessera sendly templates tags list --profile staging --agent
+./bin/tessera sendly layouts list --profile staging --agent
+./bin/tessera doctor --service sendly --profile staging --agent
+```
+
+Repeated template `--tag` filters use backend AND semantics. Lists preserve pagination metadata and support bounded `--all --max-items`. Read-only operations are global; `--project`/`--domain` are rejected.
+
+Preview inline content with one JSON file/stdin. The input supports required `html`, optional `subject`, object `template_variables`, and at most one `layout_id` or `layout_alias`. Template ID preview is not supported. Rendering never sends email.
+
+```json
+{"html":"<p>Hello ${name}</p>","subject":"Hello ${name}","template_variables":{"name":"Ada"},"layout_alias":"standard"}
+```
+
+```sh
+./bin/tessera sendly render --file preview.json --profile staging --agent
+```
+
+See the [Sendly skill reference](skills/tessera/references/sendly.md). Email send and content writes remain later issues; the published Homebrew preview does not include these source commands.
+
 ## Add a permission to a role
 
 ```sh
@@ -307,7 +334,7 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.6.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.7.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 

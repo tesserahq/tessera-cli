@@ -8,6 +8,7 @@ import (
 	"github.com/tesserahq/tessera-cli/internal/orcha"
 	"github.com/tesserahq/tessera-cli/internal/output"
 	"github.com/tesserahq/tessera-cli/internal/pagination"
+	"github.com/tesserahq/tessera-cli/internal/sendly"
 	"github.com/tesserahq/tessera-cli/internal/transport"
 )
 
@@ -49,7 +50,15 @@ func (a *app) doctorCommand() *cobra.Command {
 		var ready func(context.Context) error
 		var read func(context.Context, string) error
 		options := pagination.Options{Page: 1, Size: 1, MaxItems: 1}
-		if service == "orcha" {
+		if service == "sendly" {
+			client := sendly.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
+			ready = client.Ready
+			read = func(ctx context.Context, token string) error {
+				client.Token = token
+				_, _, err := client.Templates(ctx, pagination.Options{Page: 1, Size: 1, MaxItems: 1}, nil)
+				return err
+			}
+		} else if service == "orcha" {
 			client := orcha.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
 			ready = client.Ready
 			read = func(ctx context.Context, token string) error {
@@ -79,6 +88,6 @@ func (a *app) doctorCommand() *cobra.Command {
 		}
 		return a.success(checks, service, p.Name, "global", nil)
 	})
-	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos or orcha)")
+	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos, orcha, or sendly)")
 	return c
 }
