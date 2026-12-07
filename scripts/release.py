@@ -21,7 +21,7 @@ def archive(destination, binary):
         with gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as zipped:
             with tarfile.open(fileobj=zipped, mode="w") as tar:
                 entries = [(binary, "tessera"), (ROOT / "README.md", "README.md")]
-                entries += [(p, p.relative_to(ROOT).as_posix()) for p in sorted((ROOT / "skills").rglob("*")) if p.is_file()]
+                entries += [(p, p.relative_to(ROOT).as_posix()) for p in sorted((ROOT / "skills" / "tessera").rglob("*")) if p.is_file()]
                 for path, name in entries:
                     data = path.read_bytes()
                     info = tarfile.TarInfo(name)
@@ -54,6 +54,15 @@ def formula(version, sums):
     bin.install "tessera"
     pkgshare.install "skills"
     doc.install "README.md"
+  end
+
+  def caveats
+    <<~EOS
+      Install or refresh the bundled agent skill after each upgrade:
+        tessera skills install --target claude
+        tessera skills install --target codex
+      Check what is installed with: tessera skills status
+    EOS
   end
 
   test do

@@ -128,7 +128,7 @@ func (a *app) root() *cobra.Command {
 	root.AddCommand(command("version", "Show CLI version", "none", "none", "tessera version --agent", cobra.NoArgs, func(*cobra.Command, []string) error {
 		return a.success(map[string]string{"version": a.o.Version}, "cli", "", "none", nil)
 	}))
-	root.AddCommand(a.configCommands(), a.authCommands(), a.custosCommands(), a.orchaCommands(), a.sendlyCommands(), a.modelaCommands(), a.doctorCommand())
+	root.AddCommand(a.configCommands(), a.authCommands(), a.custosCommands(), a.orchaCommands(), a.sendlyCommands(), a.modelaCommands(), a.skillsCommands(), a.doctorCommand())
 	root.SetHelpCommand(command("help [command]", "Show offline help for an exact command path", "none", "none", "tessera help custos roles list --agent", cobra.ArbitraryArgs, func(_ *cobra.Command, args []string) error {
 		target, remaining, err := root.Find(args)
 		if err != nil || len(remaining) > 0 {
