@@ -1,13 +1,13 @@
 ---
 name: tessera
-description: Use the tessera CLI to discover commands, diagnose authentication, manage Custos definitions, memberships, policy sync and authorization checks, and manage and execute Orcha workflows, inspect history and node kinds, and inspect/preview Sendly content. Applies to Tessera service operations through the installed CLI.
+description: Use the tessera CLI to discover commands, diagnose authentication, manage Custos definitions, memberships, policy sync and authorization checks, manage and execute Orcha workflows, inspect history and node kinds, and manage Sendly content, preview messages, send one email, and inspect delivery events. Applies to Tessera service operations through the installed CLI.
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
-Use `tessera --help --agent` and command-level `--help --agent` for the installed command contract. This skill version covers the planned Custos workflows and Orcha definition management, execution, and reads; Sendly template/layout reads, writes, and inline rendering. Do not construct HTTP fallbacks for missing commands.
+Use `tessera --help --agent` and command-level `--help --agent` for the installed command contract. This skill version covers the planned Custos workflows and Orcha definition management, execution, and reads; Sendly content management, inline rendering, one-recipient email sends, and email inspection. Do not construct HTTP fallbacks for missing commands.
 
-For Custos target selection, definition management, memberships, policy sync and authorization queries, read [references/custos.md](references/custos.md). For Orcha definition writes, execution, history, and node discovery, read [references/orcha.md](references/orcha.md). For Sendly content reads, writes, and rendering, read [references/sendly.md](references/sendly.md).
+For Custos target selection, definition management, memberships, policy sync and authorization queries, read [references/custos.md](references/custos.md). For Orcha definition writes, execution, history, and node discovery, read [references/orcha.md](references/orcha.md). For Sendly content, rendering, sends, and email history, read [references/sendly.md](references/sendly.md).
 
 Use `--agent` for deterministic, noninteractive JSON envelopes. A human can log in interactively with `tessera auth login --profile <name>`; agents reuse that keyring session or an explicitly supplied `TESSERA_TOKEN`. Do not retrieve, display, persist, or invent credentials. When authentication fails, report the CLI hint so the human can log in or supply the correct profile/audience token. Agent login never launches a browser.
 

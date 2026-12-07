@@ -1,4 +1,4 @@
-# Sendly content and preview
+# Sendly content, preview, and email
 
 Use `tessera --help --agent` to discover current commands. Sendly requires explicit `sendly_url` and `sendly_audience` in the selected profile, or `TESSERA_SENDLY_URL` and `TESSERA_SENDLY_AUDIENCE`; it does not infer a URL/audience from another service. Authenticate with `tessera auth login --service sendly --profile <name>` or use a supplied token for that audience. Never print or store tokens yourself.
 
@@ -37,4 +37,16 @@ Render accepts one JSON object from file or stdin:
 
 `html` is required. `subject` defaults to an empty string. Variables must be an object. Choose at most one of `layout_id` or `layout_alias`. Unknown fields fail locally. `template_id` preview is unsupported; render is for inline content. Preview calls only `/render`; it never sends email. Missing layouts, template/render errors, denied reads, or malformed responses are reported without exposing upstream response bodies or credentials.
 
-Email sending, content writes, and delivery-event inspection are covered by later slices. Do not send mail as a preview step. Follow CLI exit codes and error hints; do not make raw HTTP fallbacks.
+Email `send`, `list`, and `show` require a project UUID from `--project`, the send JSON `project_id`, or the profile's `default_project`. The CLI sends/list-filters with that explicit project; show also checks the returned record's `project_id` before exposing it. Use one recipient in `to`, and leave `cc`/`bcc` empty. Choose either `template_id`/`template_alias` or inline `from_email`, `subject`, and `html`. A sent status only means Sendly/provider acceptance, not delivery; inspect the stored `events` with show.
+
+```json
+{"to":["designated-test-recipient@example.test"],"from_email":"sender@example.test","subject":"Hello","html":"<p>Hello ${name}</p>","template_variables":{"name":"Ada"}}
+```
+
+```sh
+tessera sendly emails send --project <project-uuid> --file email.json --profile staging --agent
+tessera sendly emails list --project <project-uuid> --status delivered --tag transactional --profile staging --agent
+tessera sendly emails show <email-uuid> --project <project-uuid> --profile staging --agent
+```
+
+The service's list filters are `status`, `to_email`, `subject`, `q` (recipient or subject), and exact `tag`; the CLI spells `q` as `--query`. A failed record under HTTP 200 exits 8 and retains the returned record. A timeout is uncertain and is never retried, including when `idempotency_key` was supplied; inspect recent project records before deciding what to do. Only use a designated test recipient for live acceptance. Routine tests and diagnostics never send email. Follow CLI exit codes and error hints; do not make raw HTTP fallbacks.
