@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). Orcha workflow definition management from [issue #9](https://github.com/tesserahq/tessera-cli/issues/9) and execution from [issue #10](https://github.com/tesserahq/tessera-cli/issues/10) are also implemented. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). Orcha workflow definition management from [issue #9](https://github.com/tesserahq/tessera-cli/issues/9) and execution from [issue #10](https://github.com/tesserahq/tessera-cli/issues/10), Sendly content, preview, and single-email sends from issues [#11](https://github.com/tesserahq/tessera-cli/issues/11)–[#13](https://github.com/tesserahq/tessera-cli/issues/13), and Modela management from issues [#21](https://github.com/tesserahq/tessera-cli/issues/21)–[#28](https://github.com/tesserahq/tessera-cli/issues/28) are also implemented. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Current source includes Sendly template/layout management, preview, single-email sends, and email inspection; the published Homebrew preview does not. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+The `0.1.0-beta.2` preview includes every command documented below: Custos, Orcha, Sendly, and Modela ([release notes](docs/releases/v0.1.0-beta.2.md)). Real service use requires your approved connection settings and existing grants; see profile setup below. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -228,7 +228,7 @@ Event triggers require 1–20 unique nonempty strings after trimming; legacy `ev
 
 Create/update return `data.workflow` including nodes and `data.persistence_verified:true` after read-back. Delete requires `--yes`, handles the server's 204, and verifies a subsequent 404. These commands never execute workflows. They do not retry writes. A timeout does not prove rollback; follow `error.meta.reconciliation_command` before deciding on another write. A known saved record remains in `error.meta.saved_workflow` if verification fails (exit 8). Metadata-only updates also verify graph/version preservation.
 
-See [issue #9 verification and live acceptance inputs](docs/acceptance/issue-9.md). Publishing is deferred; the Homebrew preview above does not yet include these commands.
+See [issue #9 verification and live acceptance inputs](docs/acceptance/issue-9.md). These commands are included from `0.1.0-beta.2`.
 
 ## Execute an Orcha workflow
 
@@ -249,7 +249,7 @@ The route returns synchronously: success contains the full `data.workflow_id`, `
 
 The shared `--timeout` bounds execution HTTP waiting (default 30s, greater than zero and at most 5m). Ctrl-C cancels client waiting. Timeout/cancellation does not prove that the server stopped or rolled back; the command never retries, polls, or reruns. Follow `meta.reconciliation_command` (or `error.meta.reconciliation_command`) for a read-only history query bound to the selected profile. The synchronous response supplies no execution ID, so do not equate the newest history record with this invocation without checking it.
 
-See the [opt-in no-op staging demo and deployment inputs](docs/acceptance/issue-10.md). Routine tests and doctor never run live workflows. Publishing remains deferred.
+See the [opt-in no-op staging demo and deployment inputs](docs/acceptance/issue-10.md). Routine tests and doctor never run live workflows. Included from `0.1.0-beta.2`.
 
 ## Manage Sendly content, preview, and inspect email
 
