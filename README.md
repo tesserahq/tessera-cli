@@ -7,6 +7,7 @@
 Install the current early preview without a Go compiler:
 
 ```sh
+brew update
 brew install tesserahq/tap/tessera
 tessera version --agent
 tessera --help --agent

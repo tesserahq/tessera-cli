@@ -28,4 +28,3 @@ python3 scripts/release.py --version 0.1.0-beta.1 --output /tmp/tessera-release
 ```
 
 The output directory must be empty. Go and Python 3 are maintainer dependencies only; customers install the prebuilt binary. For a native smoke build, append `--target darwin/arm64` or another supported target. A formula is generated only when all four archives are built. Local packages are a verification aid; use the formula/checksums from the published release when updating the tap.
-

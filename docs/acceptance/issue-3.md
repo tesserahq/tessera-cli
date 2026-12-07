@@ -54,4 +54,15 @@ The local secure-store boundary is verified with injected adapters. Actual platf
 
 ## Installable preview follow-up
 
-At the user's request, Homebrew/release support is being brought forward from #14 for the existing read slice. The package is `tesserahq/tap/tessera` in the existing shared tap, with preview version `0.1.0-beta.1`. Distribution verification uses the packaged/installed executable through `TESSERA_TEST_BINARY`; live Auth0/staging acceptance above remains pending. See [the publishing procedure](../releases/README.md) for the full release checks and the scope still outstanding in #14.
+At the user's request, Homebrew/release support was brought forward from #14 for the existing read slice. The package is `tesserahq/tap/tessera` in the existing shared tap, with preview version `0.1.0-beta.1`. Distribution verification uses the packaged/installed executable through `TESSERA_TEST_BINARY`; live Auth0/staging acceptance above remains pending. See [the publishing procedure](../releases/README.md) for the full release checks and the scope still outstanding in #14.
+
+
+Published preview verification on 2026-12-07:
+
+- [CI](https://github.com/tesserahq/tessera-cli/actions/runs/47860878950) passed on hosted macOS and Linux, including race tests and fixture checks through extracted archives.
+- [Release workflow](https://github.com/tesserahq/tessera-cli/actions/runs/47862336525) published [v0.1.0-beta.1](https://github.com/tesserahq/tessera-cli/releases/tag/v0.1.0-beta.1) with four platform archives, `SHA256SUMS`, and the generated Homebrew formula. All downloaded archives and all four formula URLs/checksums were independently checked.
+- [Shared tap update](https://github.com/tesserahq/homebrew-tap/commit/2735e06) added `Formula/tessera.rb` and installation instructions; the Floppy formula was unchanged.
+- Homebrew formula style, installation, and `brew test tesserahq/tap/tessera` passed on macOS arm64. The existing local tap needed refreshing before it could discover the new formula.
+- The full CLI fixture suite passed with `TESSERA_TEST_BINARY` pointing to the Homebrew-installed executable. `tessera version --agent` returned `0.1.0-beta.1`, and the packaged skill was present under the Homebrew prefix.
+
+This completes the preview installation path only. Real Auth0/staging acceptance and the remaining #14 service workflows are still pending.
