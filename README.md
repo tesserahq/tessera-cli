@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). Orcha workflow definition management from [issue #9](https://github.com/tesserahq/tessera-cli/issues/9) is also implemented. The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -192,9 +192,43 @@ Workflow and execution-history lists use the same page/size and bounded `--all -
 
 Node discovery preserves the backend's non-paginated wrapper: `data:{"items":[...]}`. Categories include their node kinds and metadata such as version, properties, defaults, and credential requirements. No pagination counters or page/all flags are invented for this route.
 
-`doctor --service orcha` checks `/readyz` without a token and then an authenticated workflow list with `page=1&size=1`; it reports readiness, local authentication, and authorization/read failures separately. It never writes, executes, or reruns anything. Workflow editing and execution belong to #9/#10 and are not implemented here.
+`doctor --service orcha` checks `/readyz` without a token and then an authenticated workflow list with `page=1&size=1`; it reports readiness, local authentication, and authorization/read failures separately. It never writes, executes, or reruns anything. Workflow execution remains a later slice (#10).
 
 See [issue #8 verification and deployment inputs](docs/acceptance/issue-8.md).
+
+## Manage Orcha workflow definitions
+
+These commands use the same explicit Orcha profile and global scope as reads. Create and update require exactly one JSON file, or `--file -` for stdin:
+
+```sh
+./bin/tessera orcha workflows create --file workflow.json --profile staging --agent
+./bin/tessera orcha workflows update <workflow-uuid> --file metadata.json --profile staging --agent
+./bin/tessera orcha workflows delete <workflow-uuid> --yes --profile staging --agent
+```
+
+A minimal create payload is `{"name":"Example","is_active":false}`. A metadata update such as `{"description":null,"is_active":false}` clears the description and deactivates the saved definition without replacing its graph. Supported top-level fields are `name`, `description`, `is_active`, and `nodes`. Create requires `name`; name and is_active cannot be null. Omitted update fields remain unchanged.
+
+Omit `nodes` or use `nodes:null` to preserve the active graph. A nonempty update array replaces it; `nodes:[]` cannot clear an existing graph and is rejected locally. Create may omit nodes, use null, or start with an empty array, matching Orcha's initial-version contract. Each node uses `name` and `kind`, with optional `description`, `properties` (array of objects), `parameters` (object), and `ui_settings` (object). These optional node fields accept null. Unknown fields, node IDs, edges, and version/runtime fields are rejected before credentials or network access.
+
+For example, a trigger node looks like:
+
+```json
+{
+  "name": "Example",
+  "is_active": false,
+  "nodes": [{
+    "name": "Event trigger",
+    "kind": "orcha-nodes.base.event_received",
+    "parameters": {"event_types": ["example.received"]}
+  }]
+}
+```
+
+Event triggers require 1–20 unique nonempty strings after trimming; legacy `event_type` is normalized to `event_types`. The server validates node-kind availability and trigger count and builds edges from node order. Use discovery to inspect the installed node kinds; the CLI adds no graph editor or version API.
+
+Create/update return `data.workflow` including nodes and `data.persistence_verified:true` after read-back. Delete requires `--yes`, handles the server's 204, and verifies a subsequent 404. These commands never execute workflows. They do not retry writes. A timeout does not prove rollback; follow `error.meta.reconciliation_command` before deciding on another write. A known saved record remains in `error.meta.saved_workflow` if verification fails (exit 8). Metadata-only updates also verify graph/version preservation.
+
+See [issue #9 verification and live acceptance inputs](docs/acceptance/issue-9.md). Publishing is deferred; the Homebrew preview above does not yet include these commands.
 
 ## Add a permission to a role
 
@@ -252,7 +286,7 @@ Errors preserve safe request IDs, Retry-After, and FastAPI validation locations/
 
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.3.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.5.0) with [Custos](skills/tessera/references/custos.md) and [Orcha](skills/tessera/references/orcha.md) references cover this command tree, including the permission-add workflow. Use the same skill directory in Codex or Claude's configured skill location; release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 [Issue #3](docs/acceptance/issue-3.md) and [issue #4](docs/acceptance/issue-4.md) acceptance records distinguish local fixture verification from pending Auth0/staging acceptance. Do not treat passing fixture tests as a live deployment result.
 

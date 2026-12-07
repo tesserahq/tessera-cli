@@ -1,4 +1,4 @@
-// Package orcha implements the observed global, read-only Orcha API contract.
+// Package orcha implements the observed global Orcha API contract.
 package orcha
 
 import (
@@ -87,14 +87,8 @@ func (c Client) Workflow(ctx context.Context, id string) (json.RawMessage, error
 	if err := c.get(ctx, "/workflows/"+id, nil, &raw); err != nil {
 		return nil, err
 	}
-	var w WorkflowWithNodes
-	if json.Unmarshal(raw, &w) != nil || !validWorkflow(raw) || !strings.EqualFold(w.ID, id) || w.Nodes == nil {
+	if !validWorkflowWithNodes(raw, id) {
 		return nil, invalidResponse()
-	}
-	for _, n := range w.Nodes {
-		if n.ID == "" || n.Name == nil || n.Kind == nil {
-			return nil, invalidResponse()
-		}
 	}
 	return raw, nil
 }

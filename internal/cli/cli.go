@@ -494,7 +494,7 @@ func helpInfo(c *cobra.Command) map[string]any {
 	c.LocalFlags().AddFlagSet(c.InheritedFlags())
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if !f.Hidden {
-			flags = append(flags, map[string]any{"name": f.Name, "type": f.Value.Type(), "default": f.DefValue, "description": f.Usage, "required": f.Name == "file" && c.Name() == "set"})
+			flags = append(flags, map[string]any{"name": f.Name, "type": f.Value.Type(), "default": f.DefValue, "description": f.Usage, "required": len(f.Annotations[cobra.BashCompOneRequiredFlag]) > 0 || f.Name == "file" && c.Name() == "set"})
 		}
 	})
 	children := []any{}
