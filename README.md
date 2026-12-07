@@ -1,6 +1,6 @@
 # Tessera CLI
 
-`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
+`tessera` is a Go/Cobra CLI for humans, Codex, and Claude. The current source implements [issue #3](https://github.com/tesserahq/tessera-cli/issues/3) (profile configuration, Auth0 login, offline discovery, Custos diagnostics, and global role/permission reads), [issue #4](https://github.com/tesserahq/tessera-cli/issues/4) (adding a permission to an existing Custos role and verifying that it persisted), and Orcha reads from [issue #8](https://github.com/tesserahq/tessera-cli/issues/8). The source now also implements the remaining planned Custos workflows from issues [#5](https://github.com/tesserahq/tessera-cli/issues/5), [#6](https://github.com/tesserahq/tessera-cli/issues/6), and [#7](https://github.com/tesserahq/tessera-cli/issues/7). The approved scope and later slices are in [the PRD](docs/prds/0001-agent-cli.md) and [issue plan](docs/prds/0001-agent-cli-issues.md).
 
 ## Install with Homebrew
 
@@ -13,7 +13,7 @@ tessera version --agent
 tessera --help --agent
 ```
 
-This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and `custos roles permissions add` documented below require building the current source or a later release. Sendly is a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
+This preview includes profiles, Auth0 login, diagnostics, and Custos role/permission reads. Real service use requires your approved connection settings and existing grants; see profile setup below. The published `0.1.0-beta.1` package contains Custos reads only. The Orcha commands and Custos writes/memberships/policy/check commands documented below require building the current source or a later release. Sendly is a later slice. Downloadable macOS/Linux arm64/amd64 archives and `SHA256SUMS` are also available on the [releases page](https://github.com/tesserahq/tessera-cli/releases).
 
 To update or remove the CLI:
 
@@ -116,6 +116,42 @@ List flags are `--page` (default 1), `--size` (default 50, maximum 100), `--all`
 `--fields id,identifier` selects supported top-level entity fields, keeping the complete envelope and metadata. No expressions or arbitrary JSON evaluation are supported. Invalid/duplicate fields fail before authentication or HTTP requests. All HTTP calls have `--timeout` (default 30s, greater than zero, maximum 5m). This slice makes no automatic retries, including on 429; honor `retry_after` before another invocation. Redirects are refused, including same-origin redirects. Configure the final endpoint explicitly.
 
 Doctor separately reports configuration, unauthenticated `GET /readyz`, local authentication/token refresh, and authenticated `GET /roles/?page=1&size=1`. It never seeds roles, synchronizes policies, changes memberships, sends email, or executes workflows.
+
+## Complete Custos workflows
+
+The source includes global role create/update/delete, permission update/delete, user lookup, scoped memberships, explicit policy synchronization, and authorization queries. Definition writes remain global and reject scope flags. All operations follow the same profile, authentication, machine-output, and exit-code contracts.
+
+```sh
+./bin/tessera custos roles create --name "Example role" --identifier example-role --agent
+./bin/tessera custos roles update <role-uuid-or-identifier> --description "Updated" --agent
+./bin/tessera custos roles update <role-uuid> --clear-description --agent
+./bin/tessera custos permissions update <permission-uuid> --action write --agent
+./bin/tessera custos roles delete <role-uuid> --yes --agent
+./bin/tessera custos permissions delete <permission-uuid> --yes --agent
+./bin/tessera custos users list --query alice --all --max-items 100 --agent
+./bin/tessera custos users show <custos-user-uuid> --agent
+./bin/tessera custos roles memberships list <role-uuid-or-identifier> --agent
+./bin/tessera custos users memberships list <custos-user-uuid> --agent
+./bin/tessera custos memberships show <membership-uuid> --agent
+./bin/tessera custos roles memberships add <role-uuid> --user <custos-user-uuid> --project <project-uuid> --agent
+./bin/tessera custos memberships remove <membership-uuid> --domain <domain> --yes --agent
+./bin/tessera custos roles policies sync <role-uuid> --domain <domain> --agent
+./bin/tessera custos authorization check --user <custos-user-uuid> --resource orcha.workflow --action read --domain <domain> --agent
+```
+
+Role create/update and permission update accept simple field flags or a single JSON file/stdin object. Omitted update fields are preserved. Role `description:null` clears it; `--description ""` sends an empty string. Nulls for name/identifier/object/action/role_id are rejected because those database columns are non-nullable, despite the permissive update schemas. No-op updates fail before PUT. Deletes always require `--yes` and return `data:null` after verifying 404. Role deletion can cascade related records and attempt backend policy cleanup; record absence does not prove complete policy reconciliation.
+
+Membership writes, policy sync, and authorization queries require exactly one domain or project. `--project` maps the project UUID directly to the domain. A configured default project may satisfy missing scope and is visible in `meta.scope`, including its source; a wildcard default project is invalid. Wildcard access requires an explicitly supplied domain `*`. Missing, empty, null, and conflicting scopes fail locally. Membership lists span domains because their backend routes have no domain filter; no scope flag is advertised for those reads.
+
+Membership add can use `--file` with `user_id`, `domain` or `project_id`, and optional object/null `domain_metadata`. The user must be an observed Custos UUID, not an Auth0 subject. The command resolves the exact role and user, posts once, then verifies the returned membership by ID, user, role, domain, and supplied metadata. Because the backend may return an existing record, success says `creation_status:created_or_existing`. Removal checks the record's domain before deleting and verifies its absence; legacy null domains and domain mismatches are refused.
+
+Policy sync accepts scope flags or JSON `{ "domain": "..." }` / `{ "project_id": "..." }`. It preserves every backend counter and the backend success value. Any failed count or false success exits 8 with the returned result in `error.meta.result`. Already-existing policies can be counted as added by the current backend, so the counters are not a count of exclusively new grants. Sync does not remove obsolete policies or establish a subject's effective access.
+
+Authorization check accepts input flags or JSON with `user_id`, `resource`, `action`, `domain`/`project_id`, and optional `resource_id` (string or null). It uses the service's read-only POST query and returns its decision and reason. `allowed:false` is a successful query (exit 0). The raw backend accepts a subject string as-is; the CLI uses the Custos UUID that membership bindings contain and does not translate Auth0 subjects or role identifiers.
+
+Acknowledged writes are verified by supported reads. Failed verification exits 8 and retains the saved ID/record when known. Timeouts, 5xx, redirects, and unreadable write responses are uncertain outcomes: inspect the read-only `error.meta.reconciliation_command` before deciding on another write. The CLI never replays a mutation or chains membership changes, policy sync, or authorization checks as implicit follow-ups. User-authorized operations remain explicit commands.
+
+[Custos agent guidance](skills/tessera/references/custos.md) includes input fields and result interpretation. [Verification and deployment prerequisites](docs/acceptance/custos-completion.md) distinguish fixture coverage from pending live acceptance.
 
 ## Inspect Orcha workflows and history
 

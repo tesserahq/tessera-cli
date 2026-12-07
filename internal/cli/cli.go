@@ -287,6 +287,8 @@ func (a *app) custosCommands() *cobra.Command {
 	nested := group("permissions", "Inspect or add permissions on an exact role")
 	root.AddCommand(roles, permissions)
 	roles.AddCommand(nested)
+	a.addMembershipCommands(root, roles)
+	a.addAuthorizationCommands(root, roles)
 	addList := func(parent *cobra.Command, kind, fields string, roleArg bool) {
 		o := custos.ListOptions{}
 		use := "list"
@@ -332,6 +334,12 @@ func (a *app) custosCommands() *cobra.Command {
 	addList(permissions, "permissions", permissionFields, false)
 	addList(nested, "roles permissions", permissionFields, true)
 	nested.AddCommand(a.addPermissionCommand())
+	for _, operation := range []string{"create", "update", "delete"} {
+		roles.AddCommand(a.definitionCommand(true, operation))
+	}
+	for _, operation := range []string{"update", "delete"} {
+		permissions.AddCommand(a.definitionCommand(false, operation))
+	}
 	for _, spec := range []struct {
 		parent               *cobra.Command
 		role                 bool
@@ -378,7 +386,7 @@ func (a *app) addPermissionCommand() *cobra.Command {
 			}
 			data, e := client.AddRolePermission(cmd.Context(), args[0], in)
 			if e != nil {
-				return e
+				return custosFailure(e, p)
 			}
 			return a.success(data, "custos", p.Name, "global", nil)
 		})
