@@ -33,6 +33,7 @@ These are source references, not additional repositories to modify as part of a 
 | Custos | `~/sites/tesserahq/custos` | Roles, permissions, memberships, policy sync, authorization contracts |
 | Orcha | `~/sites/tesserahq/orcha` | Workflow definitions, node discovery, execution results/history |
 | Sendly | `~/sites/tesserahq/sendly` | Templates, layouts, rendering, email sending and delivery events |
+| Indexa | `~/sites/tesserahq/indexa` | Domain services, reindex jobs, event indexing, search providers |
 | Tessera docs | `~/sites/tesserahq/docs` | Shared glossary, service ownership, authorization conventions |
 
 Read Tessera's `glossary.md` and `authorization.md` before work involving scope or authorization. If a local checkout is absent, use its corresponding GitHub repository under `tesserahq` (Linden is under `mylinden-tech`). Review relevant routes, schemas, commands, and tests rather than trusting README summaries alone.
