@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tesserahq/tessera-cli/internal/custos"
+	"github.com/tesserahq/tessera-cli/internal/indexa"
 	"github.com/tesserahq/tessera-cli/internal/looply"
 	"github.com/tesserahq/tessera-cli/internal/modela"
 	"github.com/tesserahq/tessera-cli/internal/orcha"
@@ -16,7 +17,7 @@ import (
 
 func (a *app) doctorCommand() *cobra.Command {
 	var service string
-	c := command("doctor", "Check readiness and a harmless authenticated service read separately", "global", "read-only", "tessera doctor --service orcha --agent\ntessera doctor --service custos --agent\ntessera doctor --service modela --agent\ntessera doctor --service looply --agent", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
+	c := command("doctor", "Check readiness and a harmless authenticated service read separately", "global", "read-only", "tessera doctor --service orcha --agent\ntessera doctor --service custos --agent\ntessera doctor --service modela --agent\ntessera doctor --service looply --agent\ntessera doctor --service indexa --agent", cobra.NoArgs, func(c *cobra.Command, _ []string) error {
 		p, err := a.resolveService(service)
 		checks := map[string]any{}
 		fail := func(err error) error {
@@ -53,6 +54,14 @@ func (a *app) doctorCommand() *cobra.Command {
 		var read func(context.Context, string) error
 		options := pagination.Options{Page: 1, Size: 1, MaxItems: 1}
 		switch service {
+		case "indexa":
+			client := indexa.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
+			ready = client.Ready
+			read = func(ctx context.Context, token string) error {
+				client.Token = token
+				_, _, err := client.DomainServices(ctx, options)
+				return err
+			}
 		case "looply":
 			client := looply.Client{HTTP: httpClient, BaseURL: p.Endpoint()}
 			ready = client.Ready
@@ -107,6 +116,6 @@ func (a *app) doctorCommand() *cobra.Command {
 		}
 		return a.success(checks, service, p.Name, "global", nil)
 	})
-	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos, orcha, sendly, modela, or looply)")
+	c.Flags().StringVar(&service, "service", "custos", "Readiness/authenticated-read target (custos, orcha, sendly, modela, looply, or indexa)")
 	return c
 }
