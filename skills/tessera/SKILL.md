@@ -1,6 +1,6 @@
 ---
 name: tessera
-description: Use the tessera CLI to discover commands, diagnose authentication, configure and diagnose Looply connectivity, manage Custos definitions, memberships, policy sync and authorization checks, manage and execute Orcha workflows, inspect history and node kinds, and manage Sendly content, preview messages, send one email, inspect delivery events, manage global Modela model configs, prompts, MCP servers, credentials, knowledge documents, and provider catalog reviews, and manage Indexa domain services, reindex jobs, and event indexing. Applies to Tessera service operations through the installed CLI.
+description: Use the tessera CLI to discover commands, diagnose authentication, configure and diagnose Looply connectivity, manage Custos definitions, memberships, policy sync and authorization checks, manage and execute Orcha workflows, inspect history and node kinds, and manage Sendly content, preview messages, send one email, inspect delivery events, manage global Modela model configs, prompts, MCP servers, credentials, knowledge documents, provider catalog reviews, and usage limits and budgets, and manage Indexa domain services, reindex jobs, and event indexing. Applies to Tessera service operations through the installed CLI.
 metadata:
   version: "0.15.0"
 ---

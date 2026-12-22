@@ -528,6 +528,8 @@ func (a *app) modelaCommands() *cobra.Command {
 
 	// Usage (#28): read-only history and cost analytics.
 	a.addModelaUsage(root)
+	// Usage limits (tesserahq/modela#158): rate limits, token quotas, budgets.
+	a.addModelaUsageLimits(root)
 	return root
 }
 
@@ -611,4 +613,134 @@ func (a *app) addModelaUsage(root *cobra.Command) {
 	f.StringVar(&createdBy, "created-by", "", "Filter by creator user UUID")
 	f.IntVar(&limit, "limit", 10, "Maximum groups (1..100)")
 	costs.Long = modelaGlobal + " Cost values are estimates passed through exactly as Modela returns them; project filters narrow results only."
+}
+
+const usageLimitsNote = "Limits apply before each model call: the global row is the default for every project (counting each project's usage), a project row replaces it, and a model_config row caps one model config across all projects. Over a rate limit Modela answers 429; over a token quota or monthly budget, 402. Requires Modela with tesserahq/modela#158 and the modela.usage_limit permission."
+
+type limitTargetFlags struct {
+	global      bool
+	project     string
+	modelConfig string
+}
+
+func (f *limitTargetFlags) bind(c *cobra.Command) {
+	c.Flags().BoolVar(&f.global, "global", false, "Target the global default")
+	c.Flags().StringVar(&f.project, "project", "", "Target one project's limits by exact project id")
+	c.Flags().StringVar(&f.modelConfig, "model-config", "", "Target one model config's cap by UUID")
+}
+
+func (f *limitTargetFlags) target(c *cobra.Command) (modela.LimitTarget, error) {
+	chosen := []modela.LimitTarget{}
+	if f.global {
+		chosen = append(chosen, modela.LimitTarget{Scope: "global"})
+	}
+	if c.Flags().Changed("project") {
+		chosen = append(chosen, modela.LimitTarget{Scope: "project", ProjectID: f.project})
+	}
+	if c.Flags().Changed("model-config") {
+		chosen = append(chosen, modela.LimitTarget{Scope: "model_config", ModelConfigID: f.modelConfig})
+	}
+	if len(chosen) != 1 {
+		return modela.LimitTarget{}, output.Fail(1, "validation", "Choose exactly one target: --global, --project <id>, or --model-config <uuid>.", "")
+	}
+	return chosen[0], chosen[0].Validate()
+}
+
+func (a *app) addModelaUsageLimits(root *cobra.Command) {
+	limits := group("usage-limits", "Manage rate limits, token quotas and monthly USD budgets")
+	root.AddCommand(limits)
+	a.modelaList(limits, "list", "List usage limit rows (global, project, model_config)", "tessera modela usage-limits list --agent",
+		"id,scope,project_id,model_config_id,rpm_limit,daily_token_limit,monthly_token_limit,monthly_budget_usd,created_at,updated_at", cobra.NoArgs,
+		func(*cobra.Command, []string) (string, url.Values, func(json.RawMessage) bool, error) {
+			return modela.UsageLimitsPath, nil, modela.ValidUsageLimit, nil
+		}).Long = modelaGlobal + " " + usageLimitsNote
+
+	setTarget := &limitTargetFlags{}
+	var file string
+	values := map[string]*string{}
+	set := command("set", "Replace one target's limits and verify the saved row", "global", "writes global Modela usage limits that refuse model calls",
+		"tessera modela usage-limits set --global --monthly-budget-usd 200 --rpm-limit 120 --agent\ntessera modela usage-limits set --model-config <uuid> --monthly-budget-usd 50 --agent",
+		cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
+			target, err := setTarget.target(cmd)
+			if err != nil {
+				return err
+			}
+			in, err := a.limitInput(cmd, file, values)
+			if err != nil {
+				return err
+			}
+			if err = modela.ValidateLimitInput(in); err != nil {
+				return err
+			}
+			return a.modelaMutation(cmd, func(c modela.Client) (modela.Result, error) { return c.SetUsageLimit(cmd.Context(), target, in) })
+		})
+	setTarget.bind(set)
+	set.Flags().StringVar(&file, "file", "", "One JSON object of limits from a path or - for stdin (instead of limit flags)")
+	for _, field := range modela.LimitFields {
+		v := new(string)
+		values[field] = v
+		set.Flags().StringVar(v, strings.ReplaceAll(field, "_", "-"), "", field+" value, or 'null' for unlimited")
+	}
+	set.Annotations["input_format"] = "limit flags or one JSON object via --file <path>|-; fields: " + strings.Join(modela.LimitFields, ", ") + " (all nullable)"
+	set.Long = modelaGlobal + " " + usageLimitsNote + " A set replaces all four limits: a limit not given is cleared (unlimited) and listed in cleared_fields. Counts are positive integers; monthly_budget_usd is a non-negative amount with at most 2 decimals. Identical limits are refused as a no-op. Sent once and verified through the complete list; uncertain outcomes are never retried."
+	limits.AddCommand(set)
+
+	delTarget := &limitTargetFlags{}
+	var yes bool
+	del := command("delete", "Remove one target's limits and verify the row is gone", "global", "deletes global Modela usage limits",
+		"tessera modela usage-limits delete --project <id> --yes --agent", cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
+			if !yes {
+				return output.Fail(1, "validation", "Deletion requires --yes.", "Inspect usage-limits list before consenting.")
+			}
+			target, err := delTarget.target(cmd)
+			if err != nil {
+				return err
+			}
+			return a.modelaMutation(cmd, func(c modela.Client) (modela.Result, error) { return c.DeleteUsageLimit(cmd.Context(), target) })
+		})
+	delTarget.bind(del)
+	del.Flags().BoolVar(&yes, "yes", false, "Required consent for deletion")
+	del.Long = modelaGlobal + " " + usageLimitsNote + " Deleting a project row falls back to the global default; deleting the global row leaves projects without their own row unlimited. Sent once and verified through the complete list."
+	limits.AddCommand(del)
+}
+
+// limitInput reads limits from --file or the limit flags (not both).
+func (a *app) limitInput(cmd *cobra.Command, file string, values map[string]*string) (modela.Fields, error) {
+	flags := cmd.Flags()
+	convenience := false
+	for field := range values {
+		convenience = convenience || flags.Changed(strings.ReplaceAll(field, "_", "-"))
+	}
+	if flags.Changed("file") {
+		if convenience {
+			return nil, output.Fail(1, "validation", "Use --file or limit flags, not both.", "")
+		}
+		if file == "" {
+			return nil, output.Fail(1, "validation", "--file requires a path or - for stdin.", "")
+		}
+		raw, err := a.readModelaInput(file, modelaJSONLimit)
+		if err != nil {
+			return nil, err
+		}
+		return modela.DecodeObject(raw)
+	}
+	in := modela.Fields{}
+	for field, v := range values {
+		if !flags.Changed(strings.ReplaceAll(field, "_", "-")) {
+			continue
+		}
+		switch {
+		case *v == "null":
+			in[field] = json.RawMessage("null")
+		case field == "monthly_budget_usd":
+			in[field], _ = json.Marshal(*v)
+		default:
+			n, err := strconv.ParseInt(*v, 10, 64)
+			if err != nil {
+				return nil, output.Fail(1, "validation", "--"+strings.ReplaceAll(field, "_", "-")+" must be a positive integer or null.", "")
+			}
+			in[field], _ = json.Marshal(n)
+		}
+	}
+	return in, nil
 }

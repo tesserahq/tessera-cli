@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,7 @@ type fakeModela struct {
 	versions map[string][]map[string]any
 	attached map[string][]string
 	changes  []map[string]any
+	limits   []map[string]any
 	seq      int
 	legacy   bool // mimic Modela before tesserahq/modela#168
 	hook     func(w http.ResponseWriter, r *http.Request, body []byte) bool
@@ -164,6 +166,8 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/readyz":
 		write(200, map[string]any{"status": "OK"})
+	case parts[0] == "usage-limits":
+		f.serveLimits(w, r, parts, in, write)
 	case path == "/providers" && r.Method == "GET":
 		write(200, []any{map[string]any{"id": "openai", "name": "OpenAI", "models": []any{map[string]any{"id": "gpt-x", "name": "GPT X", "input_price_per_mtok": "1.25"}}, "embedding_models": []any{}, "parameters": nil}})
 	case path == "/tools":
@@ -387,6 +391,73 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		f.t.Errorf("unexpected fake Modela request %s %s", r.Method, path)
 		w.WriteHeader(500)
+	}
+}
+
+// serveLimits mimics Modela's /usage-limits: PUT upserts one row per scope and
+// target (replacing all four limits, budgets returned as 2-decimal strings),
+// DELETE removes it or answers 404.
+func (f *fakeModela) serveLimits(w http.ResponseWriter, r *http.Request, parts []string, in map[string]any, write func(int, any)) {
+	if len(parts) == 1 && r.Method == "GET" {
+		items := []any{}
+		for _, row := range f.limits {
+			items = append(items, row)
+		}
+		pageOf(w, r, items)
+		return
+	}
+	scope, project, config := "global", any(nil), any(nil)
+	switch {
+	case len(parts) == 2 && parts[1] == "global":
+	case len(parts) == 3 && parts[1] == "projects":
+		// FastAPI decodes the path segment (the CLI escapes "*" as %2A).
+		decoded, _ := url.PathUnescape(parts[2])
+		scope, project = "project", decoded
+	case len(parts) == 3 && parts[1] == "model-configs":
+		if _, ok := f.records["model-configs"][parts[2]]; !ok {
+			write(404, map[string]any{"detail": "ModelConfig not found"})
+			return
+		}
+		scope, config = "model_config", parts[2]
+	default:
+		write(404, map[string]any{"detail": "Not Found"})
+		return
+	}
+	index := -1
+	for i, row := range f.limits {
+		if row["scope"] == scope && row["project_id"] == project && row["model_config_id"] == config {
+			index = i
+		}
+	}
+	switch r.Method {
+	case "PUT":
+		row := map[string]any{"scope": scope, "project_id": project, "model_config_id": config, "created_at": "2026-12-22T00:00:00Z", "updated_at": "2026-12-22T00:00:00Z"}
+		if index >= 0 {
+			row = f.limits[index]
+		} else {
+			row["id"] = f.newID()
+			f.limits = append(f.limits, row)
+		}
+		for _, k := range []string{"rpm_limit", "daily_token_limit", "monthly_token_limit", "monthly_budget_usd"} {
+			v := in[k]
+			if b, ok := v.(string); ok && k == "monthly_budget_usd" {
+				n, _ := strconv.ParseFloat(b, 64)
+				v = fmt.Sprintf("%.2f", n)
+			} else if b, ok := v.(float64); ok && k == "monthly_budget_usd" {
+				v = fmt.Sprintf("%.2f", b)
+			}
+			row[k] = v
+		}
+		write(200, row)
+	case "DELETE":
+		if index < 0 {
+			write(404, map[string]any{"detail": "No usage limits set"})
+			return
+		}
+		f.limits = append(f.limits[:index], f.limits[index+1:]...)
+		w.WriteHeader(204)
+	default:
+		write(405, map[string]any{"detail": "Method Not Allowed"})
 	}
 }
 
@@ -1053,5 +1124,96 @@ func TestExecutableModelaWorkflow(t *testing.T) {
 	sort.Strings(names)
 	if len(names) != 1 {
 		t.Fatal(names)
+	}
+}
+
+func TestModelaUsageLimits(t *testing.T) {
+	f, srv := newFakeModela(t)
+	h := modelaSetup(t, srv.URL)
+
+	v := requireCode(t, h, 0, "modela", "usage-limits", "set", "--global", "--monthly-budget-usd", "200", "--rpm-limit", "120", "--agent")
+	d := data(v)
+	row := d["usage_limit"].(map[string]any)
+	if d["persistence_verified"] != true || d["created"] != true || row["monthly_budget_usd"] != "200.00" || row["rpm_limit"] != float64(120) {
+		t.Fatal(d)
+	}
+	if fmt.Sprint(f.seen()) != "[GET /usage-limits PUT /usage-limits/global GET /usage-limits]" {
+		t.Fatal(f.seen())
+	}
+	if f.bodies[0] != `{"daily_token_limit":null,"monthly_budget_usd":"200","monthly_token_limit":null,"rpm_limit":120}` {
+		t.Fatal("set body", f.bodies[0])
+	}
+	if meta := v["meta"].(map[string]any); fmt.Sprint(meta) == "" {
+		t.Fatal(meta)
+	}
+
+	// The same limits again are a no-op: nothing is written.
+	f.reset()
+	requireCode(t, h, 1, "modela", "usage-limits", "set", "--global", "--monthly-budget-usd", "200.00", "--rpm-limit", "120", "--agent")
+	if len(f.writes()) != 0 {
+		t.Fatal("no-op set wrote", f.writes())
+	}
+
+	// A project override and a model config cap are separate rows.
+	requireCode(t, h, 0, "modela", "usage-limits", "set", "--project", "*", "--daily-token-limit", "100000", "--agent")
+	modelaInput(h, map[string]any{"slug": "capped", "name": "Capped", "provider": "openai", "model": "gpt-x"})
+	configID := data(requireCode(t, h, 0, "modela", "model-configs", "create", "--file", "-", "--agent"))["model_config"].(map[string]any)["id"].(string)
+	modelaInput(h, map[string]any{"monthly_budget_usd": 50.5, "rpm_limit": nil})
+	requireCode(t, h, 0, "modela", "usage-limits", "set", "--model-config", configID, "--file", "-", "--agent")
+	v = requireCode(t, h, 0, "modela", "usage-limits", "list", "--agent")
+	if items := v["data"].([]any); len(items) != 3 {
+		t.Fatal(items)
+	}
+
+	// Validation happens before any request.
+	f.reset()
+	for _, args := range [][]string{
+		{"set", "--monthly-budget-usd", "1"},
+		{"set", "--global", "--project", "p", "--rpm-limit", "1"},
+		{"set", "--global"},
+		{"set", "--global", "--rpm-limit", "0"},
+		{"set", "--global", "--rpm-limit", "1.5"},
+		{"set", "--global", "--monthly-budget-usd", "-1"},
+		{"set", "--global", "--monthly-budget-usd", "1.005"},
+		{"set", "--model-config", "capped", "--rpm-limit", "1"},
+		{"set", "--project", "a/b", "--rpm-limit", "1"},
+		{"delete", "--global"},
+	} {
+		requireCode(t, h, 1, append(append([]string{"modela", "usage-limits"}, args...), "--agent")...)
+	}
+	modelaInput(h, map[string]any{"rpm_limit": 1, "burst": 2})
+	requireCode(t, h, 1, "modela", "usage-limits", "set", "--global", "--file", "-", "--agent")
+	if len(f.seen()) != 0 {
+		t.Fatal("invalid input reached Modela", f.seen())
+	}
+
+	// Delete verifies the row is gone; a second delete is not found.
+	v = requireCode(t, h, 0, "modela", "usage-limits", "delete", "--project", "*", "--yes", "--agent")
+	if data(v)["deleted"] != true || data(v)["persistence_verified"] != true {
+		t.Fatal(v)
+	}
+	f.reset()
+	requireCode(t, h, 2, "modela", "usage-limits", "delete", "--project", "*", "--yes", "--agent")
+	if len(f.writes()) != 0 {
+		t.Fatal("missing row was deleted", f.writes())
+	}
+}
+
+func TestModelaUsageLimitReadBackMismatch(t *testing.T) {
+	f, srv := newFakeModela(t)
+	f.setHook(func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		if r.Method == "PUT" {
+			// Acknowledge, but persist nothing.
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "00000000-0000-4000-8000-000000000099", "scope": "global", "project_id": nil, "model_config_id": nil, "rpm_limit": 5, "daily_token_limit": nil, "monthly_token_limit": nil, "monthly_budget_usd": nil})
+			return true
+		}
+		return false
+	})
+	h := modelaSetup(t, srv.URL)
+	v := requireCode(t, h, 8, "modela", "usage-limits", "set", "--global", "--rpm-limit", "5", "--agent")
+	_, meta := errMeta(t, v)
+	if meta["outcome"] != "saved_unverified" || meta["retried"] != false || len(f.writes()) != 1 {
+		t.Fatal(meta, f.writes())
 	}
 }
