@@ -327,7 +327,7 @@ func (f *fakeModela) serve(w http.ResponseWriter, r *http.Request) {
 		id := f.newID()
 		rec := map[string]any{"id": id, "created_at": now, "updated_at": now}
 		defaults := map[string]map[string]any{
-			"model-configs":       {"system_prompt_id": nil, "temperature": nil, "max_tokens": nil, "top_p": nil, "output_schema": nil, "params": nil, "config_type": "chat", "is_default": false, "max_tool_rounds": nil, "enabled_tools": nil, "expose_events": false, "system_prompt": nil},
+			"model-configs":       {"system_prompt_id": nil, "temperature": nil, "max_tokens": nil, "top_p": nil, "output_schema": nil, "params": nil, "config_type": "chat", "is_default": false, "max_tool_rounds": nil, "enabled_tools": nil, "expose_events": false, "log_content": false, "strict_output": false, "system_prompt": nil},
 			"mcp-servers":         {"credential_id": nil, "credential": nil, "tool_prefix": nil, "tool_cache_ttl_seconds": 300, "enabled": true, "extended_info": nil},
 			"credentials":         {"created_by_id": nil, "created_by": nil, "extended_info": nil},
 			"knowledge-documents": {"metadata": nil, "chunk_count": 0},
@@ -686,6 +686,59 @@ func TestModelaModelConfigLifecycle(t *testing.T) {
 	requireCode(t, h, 2, "modela", "model-configs", "update", id, "--file", "-", "--agent")
 	if n := len(f.writes()); n != 1 {
 		t.Fatal("missing record was written", f.writes())
+	}
+}
+
+func TestModelaModelConfigStrictOutputAndLogContent(t *testing.T) {
+	f, server := newFakeModela(t)
+	h := modelaSetup(t, server.URL)
+	modelaInput(h, map[string]any{"slug": "strict", "name": "Strict", "provider": "anthropic", "model": "claude-x"})
+	cfg := data(requireCode(t, h, 0, "modela", "model-configs", "create", "--file", "-", "--agent"))["model_config"].(map[string]any)
+	id := cfg["id"].(string)
+	for _, field := range []string{"strict_output", "log_content"} {
+		for _, value := range []bool{true, false} {
+			f.reset()
+			modelaInput(h, map[string]any{field: value})
+			d := data(requireCode(t, h, 0, "modela", "model-configs", "update", id, "--file", "-", "--agent"))
+			if got := d["model_config"].(map[string]any)[field]; got != value || !strings.Contains(fmt.Sprint(d["verified_fields"]), field) {
+				t.Fatal(field, value, d)
+			}
+			if want := fmt.Sprintf(`{"%s":%t}`, field, value); len(f.writes()) != 1 || !strings.Contains(fmt.Sprint(f.bodies), want) {
+				t.Fatal("update body", f.bodies, want)
+			}
+		}
+		f.reset()
+		modelaInput(h, map[string]any{field: nil})
+		requireCode(t, h, 1, "modela", "model-configs", "update", id, "--file", "-", "--agent")
+		if len(f.seen()) != 0 {
+			t.Fatal("null reached Modela", f.seen())
+		}
+	}
+}
+
+// Modela ignores fields it doesn't know, so an older one accepts the write and
+// drops the setting. That must not be reported as saved.
+func TestModelaModelConfigSettingUnknownToOlderModela(t *testing.T) {
+	f, server := newFakeModela(t)
+	h := modelaSetup(t, server.URL)
+	modelaInput(h, map[string]any{"slug": "old", "name": "Old", "provider": "anthropic", "model": "claude-x"})
+	cfg := data(requireCode(t, h, 0, "modela", "model-configs", "create", "--file", "-", "--agent"))["model_config"].(map[string]any)
+	id := cfg["id"].(string)
+	f.setHook(func(w http.ResponseWriter, r *http.Request, _ []byte) bool {
+		old := map[string]any{}
+		for k, v := range cfg {
+			if k != "strict_output" {
+				old[k] = v
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(old)
+		return true
+	})
+	modelaInput(h, map[string]any{"strict_output": true})
+	e, meta := errMeta(t, requireCode(t, h, 8, "modela", "model-configs", "update", id, "--file", "-", "--agent"))
+	if e["category"] != "verification_failed" || fmt.Sprint(meta["mismatched_fields"]) != "[strict_output]" {
+		t.Fatal(e, meta)
 	}
 }
 

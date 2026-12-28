@@ -83,9 +83,11 @@ var ModelConfigs = Resource{
 		"max_tool_rounds":  {Kind: Int, Nullable: true},
 		"enabled_tools":    {Kind: StringArray, Nullable: true},
 		"expose_events":    {Kind: Bool},
+		"log_content":      {Kind: Bool},
+		"strict_output":    {Kind: Bool},
 	},
 	CreateRequired: []string{"slug", "name", "provider", "model"},
-	OutputFields:   "id,slug,name,provider,model,system_prompt_id,system_prompt,temperature,max_tokens,top_p,output_schema,params,config_type,is_default,max_tool_rounds,enabled_tools,expose_events,created_at,updated_at",
+	OutputFields:   "id,slug,name,provider,model,system_prompt_id,system_prompt,temperature,max_tokens,top_p,output_schema,params,config_type,is_default,max_tool_rounds,enabled_tools,expose_events,log_content,strict_output,created_at,updated_at",
 	Valid:          Entity("slug", "name", "provider", "model", "config_type"),
 	DeleteNote:     "Soft delete.",
 }
