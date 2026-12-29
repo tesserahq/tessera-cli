@@ -517,3 +517,37 @@ func TestVaultaClients(t *testing.T) {
 		t.Fatal(v, f.seen())
 	}
 }
+
+// Vaulta versions with tesserahq/vaulta#204 return a placeholder instead of secrets.
+func TestVaultaConfigWritesWithServerRedaction(t *testing.T) {
+	f, h := newFakeVaulta(t)
+	observed := map[string]any{}
+	f.hook = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/providers") || (r.Method != "POST" && r.Method != "PATCH" && !strings.HasSuffix(r.URL.Path, "/"+otherCfgID)) {
+			return false
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": otherCfgID, "name": "New", "provider": "claude", "is_default": false, "provider_params": observed})
+		return true
+	}
+	create := func(code int) map[string]any {
+		h.opts.In = strings.NewReader(`{"name":"New","provider":"claude","provider_params":{"api_key":"sk-new-secret","model":"m"}}`)
+		v := requireCode(t, h, code, "vaulta", "analysis-configs", "create", "--file", "-", "--agent")
+		noLeak(t, v, "sk-new-secret")
+		return v
+	}
+	observed["api_key"], observed["model"] = "[redacted]", "m"
+	if w := writeMeta(create(0)); w["outcome"] != "saved" || fmt.Sprint(w["unverified_fields"]) != "[provider_params.api_key]" {
+		t.Fatal(w)
+	}
+	// Replacing a secret is a change even though the stored one is hidden.
+	h.opts.In = strings.NewReader(`{"provider_params":{"api_key":"sk-other-secret","model":"m"}}`)
+	v := requireCode(t, h, 0, "vaulta", "analysis-configs", "update", otherCfgID, "--file", "-", "--agent")
+	noLeak(t, v, "sk-other-secret")
+	// Other differences, and a secret that was not stored, still fail verification.
+	observed["model"] = "different"
+	create(8)
+	observed["model"] = "m"
+	delete(observed, "api_key")
+	create(8)
+}

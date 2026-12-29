@@ -237,6 +237,12 @@ func (c Client) verifyAnalysisConfig(ctx context.Context, id string, in, prior F
 				continue
 			}
 		}
+		if k == "provider_params" {
+			var hidden []string
+			if want, hidden = maskHidden(want, observed[k]); len(hidden) > 0 {
+				meta["unverified_fields"] = hidden
+			}
+		}
 		if !same(observed[k], want) {
 			mismatches = append(mismatches, k)
 		}

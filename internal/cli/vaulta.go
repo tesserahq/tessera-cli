@@ -427,7 +427,7 @@ func (a *app) vaultaConfigWrite(create bool) *cobra.Command {
 	f.StringVar(&params, "provider-params", "", "JSON object of provider settings; replaces the stored object (no secrets)")
 	c.Annotations["input_format"] = "field flags, or one JSON object via --file <path> or --file - with fields name (string), provider (string), is_default (bool), provider_params (object)"
 	c.Annotations["fields"] = vaulta.AnalysisConfigFields
-	c.Long = vaultaGlobal + " Unknown fields and nulls are rejected before any request, and the provider is checked against the deployment's provider list. Secret provider_params (API keys) are accepted only through --file and are always shown as " + vaulta.Redacted + "; the placeholder itself is refused as input. "
+	c.Long = vaultaGlobal + " Unknown fields and nulls are rejected before any request, and the provider is checked against the deployment's provider list. Secret provider_params (API keys) are accepted only through --file and are always shown as " + vaulta.Redacted + "; the placeholder itself is refused as input. Secrets that Vaulta redacts on read-back cannot be compared and are listed in write.unverified_fields. "
 	if create {
 		c.Long += "Requires name and provider. Posts once and compares every supplied field on read-back."
 	} else {
