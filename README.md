@@ -85,7 +85,7 @@ Global configuration is `$TESSERA_CONFIG` or `<os.UserConfigDir()>/tessera/confi
 
 Resolution order is built-in defaults, global configuration, `.tessera.json` in the current directory, environment, then flags. `--profile` overrides `TESSERA_PROFILE`. Local configuration can contain only `profile` and `default_project`; unknown keys fail, so a repository cannot silently redirect stored credentials. A local file may select only an already configured profile. The optional default project is retained as configuration for later slices; current Custos definition reads remain global and reject `--project`/`--domain`.
 
-Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, `TESSERA_MODELA_URL`, `TESSERA_MODELA_AUDIENCE`, `TESSERA_LOOPLY_URL`, `TESSERA_LOOPLY_AUDIENCE`, `TESSERA_INDEXA_URL`, `TESSERA_INDEXA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and service destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
+Explicit environment overrides are `TESSERA_ISSUER`, `TESSERA_CLIENT_ID`, `TESSERA_CUSTOS_AUDIENCE`, `TESSERA_CUSTOS_URL`, `TESSERA_CALLBACK_URL`, `TESSERA_ORCHA_URL`, `TESSERA_ORCHA_AUDIENCE`, `TESSERA_MODELA_URL`, `TESSERA_MODELA_AUDIENCE`, `TESSERA_LOOPLY_URL`, `TESSERA_LOOPLY_AUDIENCE`, `TESSERA_INDEXA_URL`, `TESSERA_INDEXA_AUDIENCE`, `TESSERA_VAULTA_URL`, `TESSERA_VAULTA_AUDIENCE`, and `TESSERA_PROJECT`. `config profiles show` reports the source of each resolved value. Sessions are bound to profile, issuer, public client ID, audience, and service destination; changing any of those requires a matching session. HTTPS is required except for literal loopback IPs when `allow_loopback_http:true` is explicitly configured. The callback always uses a literal loopback IP and `/callback`.
 
 ## Authenticate
 
@@ -97,7 +97,7 @@ In an interactive terminal:
 ./bin/tessera auth logout --profile staging --agent
 ```
 
-Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. `--service` (default `custos`; also `orcha`, `sendly`, `modela`, `looply`, `indexa`) selects whose audience to use.
+Login uses Auth0 Authorization Code with PKCE S256 and state validation. It binds the callback listener before opening the browser and closes it after completion, cancellation, or the bounded wait (`--login-timeout`, default 2m, maximum 10m). `--agent` and noninteractive login fail immediately without opening a browser. `--service` (default `custos`; also `orcha`, `sendly`, `modela`, `looply`, `indexa`, `vaulta`) selects whose audience to use.
 
 **One login per audience.** A session is stored per profile, issuer, client, and audience. At login it records the URL of every configured service sharing that audience, and a stored token is only sent to those URLs. If you share one audience across services, as most deployments do, one `tessera auth login` covers them all. A service with a different audience needs its own login. Adding a service or changing a URL after login stops credentials from being sent there until you log in again: the CLI fails with exit 3 and the hint to log in, so a mistyped or tampered URL never receives your token. `auth status` reports `session` (`audience`, or `per_service` for a session created before 0.1.0-beta.4), `covered_services`, `approved`, and `needs_login`. Per-service sessions from older versions keep working until they expire or you log in again.
 
@@ -409,13 +409,33 @@ Add the Indexa pair to a profile (both or neither): `"indexa_url": "https://inde
 
 Domain services, reindex jobs, providers, and settings are global (`*` domain). Events are project-scoped: the project comes from `--project` or `default_project`, and a cross-project read needs an explicit `--all-projects`. Domain-service writes validate input locally, refuse no-ops, are sent once, and verify the saved record; delete is a soft delete verified by a 404 read-back. `reindex-jobs create` queues the job immediately and refuses an unfiltered (full) reindex unless `--everything` is passed. `reindex-jobs run` executes inside the request, so a timeout does not stop it. `cancel` only records the status; Indexa does not interrupt a running worker. `events index` reports `indexing_verified:null` because Indexa answers 204 even when it skips the event. See `tessera indexa --help --agent` and the [Indexa skill reference](skills/tessera/references/indexa.md).
 
+## Manage Vaulta
+
+Add the Vaulta pair to a profile (both or neither): `"vaulta_url": "https://vaulta.staging.example", "vaulta_audience": "approved-vaulta-api-audience"`, or use `TESSERA_VAULTA_URL` and `TESSERA_VAULTA_AUDIENCE`. Log in again after adding it so the shared session approves its URL. Then:
+
+```sh
+./bin/tessera doctor --service vaulta --profile staging --agent
+./bin/tessera vaulta assets upload contract.pdf --project <project-uuid> --labels '{"type":"contract"}' --agent
+./bin/tessera vaulta assets upload id.jpg --project <project-uuid> --extract-data --agent
+./bin/tessera vaulta assets from-url https://example.com/logo.png --project <project-uuid> --visibility shareable --agent
+./bin/tessera vaulta assets show <asset-uuid> --agent
+./bin/tessera vaulta assets search --labels '{"type":"contract"}' --agent
+./bin/tessera vaulta assets delete <asset-uuid> --yes --agent
+./bin/tessera vaulta analysis-configs providers --agent
+./bin/tessera vaulta analysis-configs create --file config.json --agent   # secrets only via file/stdin
+./bin/tessera vaulta analysis-configs update <config-uuid> --default --agent
+./bin/tessera vaulta clients list --agent
+```
+
+Uploads need `--project`, `default_project`, or an explicit `--global`, and are private unless `--visibility shareable` is passed. They are sent once and verified by reading the record back; Vaulta does not return an asset's project or visibility, so those are reported as unverified. Extraction and summaries run in the background: poll `assets show` until `state` is `completed` or `processing_failed`. Asset reads cover the whole deployment, not one project. `assets show` leaves out extracted data and summaries unless `--include-results` is passed, signed URLs are shown only when `--expires-in` requests one, and secret `provider_params` are always redacted. HTTP clients are read-only, and downloading file content is not supported. See `tessera vaulta --help --agent` and the [Vaulta skill reference](skills/tessera/references/vaulta.md).
+
 ## Agent guidance and acceptance
 
-The versioned [Tessera skill](skills/tessera/SKILL.md) (0.15.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), [Modela](skills/tessera/references/modela.md), and [Indexa](skills/tessera/references/indexa.md) references covers this command tree. Install or refresh it with `tessera skills install` (see the Homebrew section); release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
+The versioned [Tessera skill](skills/tessera/SKILL.md) (0.16.0) with [Looply connectivity](skills/tessera/references/looply.md), [Custos](skills/tessera/references/custos.md), [Orcha](skills/tessera/references/orcha.md), [Sendly](skills/tessera/references/sendly.md), [Modela](skills/tessera/references/modela.md), [Indexa](skills/tessera/references/indexa.md), and [Vaulta](skills/tessera/references/vaulta.md) references covers this command tree. Install or refresh it with `tessera skills install` (see the Homebrew section); release artifacts include the skill; the remaining full-service installation acceptance is tracked in #14.
 
 ## Configure Looply connectivity
 
-Looply profiles use an explicit `looply_url` and `looply_audience` pair, or `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Add both fields to the existing profile JSON before saving it with `tessera config profiles set`; that command replaces the named profile, so keep its existing Custos/Orcha/Sendly/Modela/Indexa values too. Looply shares the login session of any service with the same audience; log in again after adding it to approve its URL.
+Looply profiles use an explicit `looply_url` and `looply_audience` pair, or `TESSERA_LOOPLY_URL` and `TESSERA_LOOPLY_AUDIENCE`. Add both fields to the existing profile JSON before saving it with `tessera config profiles set`; that command replaces the named profile, so keep its existing Custos/Orcha/Sendly/Modela/Indexa/Vaulta values too. Looply shares the login session of any service with the same audience; log in again after adding it to approve its URL.
 
 ```sh
 tessera auth login --service looply --profile linden
