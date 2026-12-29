@@ -12,18 +12,19 @@ tessera auth status --service vaulta --profile <profile> --agent
 tessera doctor --service vaulta --profile <profile> --agent
 ```
 
-Doctor checks readiness (`GET /readyz`, no credentials) and one authenticated read (`GET /assets?limit=1`).
+Doctor checks readiness (`GET /readyz`, no credentials) and one authenticated read of the analysis provider list, which needs the global `vaulta.analysis_config` read grant. A 403 there does not mean asset commands will fail.
 
 ## Scope
 
 - **Uploads are project-scoped.** Pass `--project <uuid>` or rely on `default_project`. `--global` stores an asset without a project and needs a global grant; use it only when the user asked for it.
-- **Asset reads are not project-isolated.** `assets list`, `search`, and `show` cover the whole deployment, and responses never include an asset's project or visibility. Do not claim that a list belongs to one project.
+- **`assets list` and `search` are project-scoped.** Pass `--project <uuid>` or rely on `default_project`; the caller needs `vaulta.asset` read in that project. `--global` returns only assets stored without a project, not every asset, and needs a global grant. No option lists the whole deployment.
+- **`assets show` is not project-isolated**, and responses never include an asset's project or visibility. Vaulta releases that predate project filtering ignore the project and return every asset, so do not claim a list belongs to one project unless the deployment enforces it: there, a list with `--project` set to an unknown UUID returns 403 or nothing.
 - Analysis configs and HTTP clients are global (`*` domain).
 
 ## Reads
 
 ```sh
-tessera vaulta assets list|search --labels '{"k":"v"}' [--skip n] [--limit 1..1000]
+tessera vaulta assets list|search --labels '{"k":"v"}' [--project <uuid>|--global] [--skip n] [--limit 1..1000]
 tessera vaulta assets show <id> [--include-results]
 tessera vaulta analysis-configs list|show <id>|providers
 tessera vaulta clients list|show <uuid-or-client-id>

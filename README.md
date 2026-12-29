@@ -419,7 +419,7 @@ Add the Vaulta pair to a profile (both or neither): `"vaulta_url": "https://vaul
 ./bin/tessera vaulta assets upload id.jpg --project <project-uuid> --extract-data --agent
 ./bin/tessera vaulta assets from-url https://example.com/logo.png --project <project-uuid> --visibility shareable --agent
 ./bin/tessera vaulta assets show <asset-uuid> --agent
-./bin/tessera vaulta assets search --labels '{"type":"contract"}' --agent
+./bin/tessera vaulta assets search --project <project-uuid> --labels '{"type":"contract"}' --agent
 ./bin/tessera vaulta assets delete <asset-uuid> --yes --agent
 ./bin/tessera vaulta analysis-configs providers --agent
 ./bin/tessera vaulta analysis-configs create --file config.json --agent   # secrets only via file/stdin
@@ -427,7 +427,7 @@ Add the Vaulta pair to a profile (both or neither): `"vaulta_url": "https://vaul
 ./bin/tessera vaulta clients list --agent
 ```
 
-Uploads need `--project`, `default_project`, or an explicit `--global`, and are private unless `--visibility shareable` is passed. They are sent once and verified by reading the record back; Vaulta does not return an asset's project or visibility, so those are reported as unverified. Extraction and summaries run in the background: poll `assets show` until `state` is `completed` or `processing_failed`. Asset reads cover the whole deployment, not one project. `assets show` leaves out extracted data and summaries unless `--include-results` is passed, signed URLs are shown only when `--expires-in` requests one, and secret `provider_params` are always redacted. HTTP clients are read-only, and downloading file content is not supported. See `tessera vaulta --help --agent` and the [Vaulta skill reference](skills/tessera/references/vaulta.md).
+Uploads need `--project`, `default_project`, or an explicit `--global`, and are private unless `--visibility shareable` is passed. They are sent once and verified by reading the record back; Vaulta does not return an asset's project or visibility, so those are reported as unverified. Extraction and summaries run in the background: poll `assets show` until `state` is `completed` or `processing_failed`. `assets list` and `assets search` take the same `--project`, `default_project`, or `--global` scope; `--global` returns only assets without a project. `assets show` is not project-isolated. `assets show` leaves out extracted data and summaries unless `--include-results` is passed, signed URLs are shown only when `--expires-in` requests one, and secret `provider_params` are always redacted. HTTP clients are read-only, and downloading file content is not supported. See `tessera vaulta --help --agent` and the [Vaulta skill reference](skills/tessera/references/vaulta.md).
 
 ## Agent guidance and acceptance
 

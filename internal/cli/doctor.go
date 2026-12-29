@@ -60,7 +60,8 @@ func (a *app) doctorCommand() *cobra.Command {
 			ready = client.Ready
 			read = func(ctx context.Context, token string) error {
 				client.Token = token
-				_, _, err := client.Assets(ctx, vaulta.Window{Limit: 1})
+				// Asset lists need a project; this global read needs none and touches no stored files.
+				_, _, err := client.AnalysisProviders(ctx, options)
 				return err
 			}
 		case "indexa":
