@@ -1,4 +1,4 @@
-# Modela management — skill contract 0.12.0
+# Modela management — skill contract 0.13.0
 
 Use installed machine help to confirm availability: `tessera modela --help --agent`. Modela commands manage **global** definitions only. They never run completions, summarize, scan, or reveal credential secrets; do not build HTTP fallbacks for those.
 
@@ -34,6 +34,9 @@ Only mutate within the user's request. Create/update take one JSON object via `-
 
 - Updates read first, refuse no-ops, preserve omitted fields, and verify requested and preserved fields on read-back. Explicit `null` clears only nullable fields (model config tuning fields, `system_prompt_id`; MCP `credential_id`, `tool_prefix`, `extended_info`). Prompt, credential, and knowledge-document updates reject null because Modela ignores it.
 - `is_default:true` on a model config clears other defaults of the same `config_type`. Changing provider/model on an embedding config that already produced embeddings invalidates them; create a new config instead.
+- `strict_output:true` on a model config (Modela with tesserahq/modela#178) sends `output_schema` in the provider's strict mode. For Anthropic keep the schema to 16 optional fields or fewer, counted at every level; over its limits the provider refuses every call. Send one test request after turning it on.
+- `log_content:true` allows a model config's prompts and responses to be stored; it is off by default. Turn it on only when the user asks.
+- An older Modela silently drops either field; the write then fails with `verification_failed` and names it in `mismatched_fields`.
 - System prompt content changes create a new version. `versions create <name>` appends and verifies it is current; notes are unverified.
 - Credential `fields` are secrets: pass them only via a file or stdin, never on the command line or in your reply. Responses show Modela's redacted values; fields are reported in `unverified_fields`. `type` cannot change; `fields` on update replaces all stored fields. There is no reveal command.
 - Knowledge document `raw_content` is limited to 1 MiB; frontmatter becomes metadata and indexing is asynchronous, so `chunk_count` may lag.
