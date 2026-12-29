@@ -41,8 +41,8 @@ func (w Window) Validate() error {
 	return nil
 }
 
-func (w Window) query() string {
-	return "?" + url.Values{"skip": {strconv.Itoa(w.Skip)}, "limit": {strconv.Itoa(w.Limit)}}.Encode()
+func (w Window) query(project string) string {
+	return "?" + url.Values{"project_id": {strings.ToLower(project)}, "skip": {strconv.Itoa(w.Skip)}, "limit": {strconv.Itoa(w.Limit)}}.Encode()
 }
 
 func (w Window) result(items []json.RawMessage) ([]json.RawMessage, map[string]any, error) {
@@ -60,19 +60,34 @@ func (w Window) result(items []json.RawMessage) ([]json.RawMessage, map[string]a
 	}, nil
 }
 
-func (c Client) Assets(ctx context.Context, w Window) ([]json.RawMessage, map[string]any, error) {
+// ValidateScope accepts a project UUID, or "*" only for an explicit global request.
+func ValidateScope(project string) error {
+	if project != "*" && ValidateID(project) != nil {
+		return invalid("--project must be a project UUID.")
+	}
+	return nil
+}
+
+// Assets lists one project's assets, or with "*" those stored without a project.
+func (c Client) Assets(ctx context.Context, project string, w Window) ([]json.RawMessage, map[string]any, error) {
+	if err := ValidateScope(project); err != nil {
+		return nil, nil, err
+	}
 	if err := w.Validate(); err != nil {
 		return nil, nil, err
 	}
 	var items []json.RawMessage
-	if err := c.get(ctx, AssetsPath+w.query(), nil, &items); err != nil {
+	if err := c.get(ctx, AssetsPath+w.query(project), nil, &items); err != nil {
 		return nil, nil, err
 	}
 	return w.result(items)
 }
 
 // SearchAssets is a read sent as POST; an asset must match every label.
-func (c Client) SearchAssets(ctx context.Context, labels Fields, w Window) ([]json.RawMessage, map[string]any, error) {
+func (c Client) SearchAssets(ctx context.Context, project string, labels Fields, w Window) ([]json.RawMessage, map[string]any, error) {
+	if err := ValidateScope(project); err != nil {
+		return nil, nil, err
+	}
 	if err := w.Validate(); err != nil {
 		return nil, nil, err
 	}
@@ -81,7 +96,7 @@ func (c Client) SearchAssets(ctx context.Context, labels Fields, w Window) ([]js
 	}
 	var items []json.RawMessage
 	body := map[string]any{"query": map[string]any{"labels": labels}}
-	if err := c.post(ctx, AssetsPath+"/search"+w.query(), body, &items); err != nil {
+	if err := c.post(ctx, AssetsPath+"/search"+w.query(project), body, &items); err != nil {
 		return nil, nil, err
 	}
 	return w.result(items)
@@ -120,8 +135,8 @@ type Placement struct {
 }
 
 func (p Placement) Validate() error {
-	if p.Project != "*" && ValidateID(p.Project) != nil {
-		return invalid("--project must be a project UUID.")
+	if err := ValidateScope(p.Project); err != nil {
+		return err
 	}
 	if p.Visibility != "private" && p.Visibility != "shareable" {
 		return invalid("--visibility must be private or shareable.")
@@ -310,12 +325,17 @@ func assetMeta(operation string, p Placement) map[string]any {
 	meta := baseMeta("assets", operation, "", nil)
 	meta["visibility"] = p.Visibility
 	// Without a returned id, labels are the only way to look the asset up.
-	command := []string{"tessera", "vaulta", "assets", "list", "--limit", "1000", "--agent"}
+	command := []string{"tessera", "vaulta", "assets", "list"}
 	if len(p.Labels) > 0 {
 		raw, _ := json.Marshal(p.Labels)
-		command = []string{"tessera", "vaulta", "assets", "search", "--labels", string(raw), "--limit", "1000", "--agent"}
+		command = []string{"tessera", "vaulta", "assets", "search", "--labels", string(raw)}
 	}
-	meta["reconciliation_command"] = command
+	if p.Project == "*" {
+		command = append(command, "--global")
+	} else {
+		command = append(command, "--project", strings.ToLower(p.Project))
+	}
+	meta["reconciliation_command"] = append(command, "--limit", "1000", "--agent")
 	return meta
 }
 

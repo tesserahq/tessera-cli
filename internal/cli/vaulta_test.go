@@ -238,7 +238,7 @@ func TestVaultaProfileAuthAndDoctor(t *testing.T) {
 	delete(h.env, "TESSERA_VAULTA_AUDIENCE")
 	requireCode(t, h, 0, "auth", "status", "--service", "vaulta", "--agent")
 	requireCode(t, h, 0, "doctor", "--service", "vaulta", "--agent")
-	if f.seen() != "GET /readyz, GET /assets" || f.queries[1] != "limit=1&skip=0" {
+	if f.seen() != "GET /readyz, GET /analysis-configs/providers" {
 		t.Fatal(f.seen(), f.queries)
 	}
 	h.opts.In = strings.NewReader(`{"issuer":"https://issuer.example/","client_id":"client","vaulta_url":"https://vaulta.example","callback_url":"http://127.0.0.1:8484/callback"}`)
@@ -247,22 +247,32 @@ func TestVaultaProfileAuthAndDoctor(t *testing.T) {
 
 func TestVaultaAssetReads(t *testing.T) {
 	f, h := newFakeVaulta(t)
-	v := requireCode(t, h, 0, "vaulta", "assets", "list", "--fields", "id,state", "--agent")
+	v := requireCode(t, h, 0, "vaulta", "assets", "list", "--project", strings.ToUpper(vaultaProject), "--fields", "id,state", "--agent")
 	p := v["meta"].(map[string]any)["pagination"].(map[string]any)
 	if p["complete"] != true || p["total"] != nil || len(v["data"].([]any)[0].(map[string]any)) != 2 {
 		t.Fatal(v)
 	}
 	// A full window cannot prove completeness because Vaulta returns no total.
-	v = requireCode(t, h, 0, "vaulta", "assets", "list", "--limit", "1", "--agent")
+	v = requireCode(t, h, 0, "vaulta", "assets", "list", "--project", vaultaProject, "--limit", "1", "--agent")
 	p = v["meta"].(map[string]any)["pagination"].(map[string]any)
 	if p["complete"] != false || p["may_have_more"] != true {
 		t.Fatal(v)
 	}
+	if v["meta"].(map[string]any)["scope"] != "project" || f.queries[0] != "limit=100&project_id="+vaultaProject+"&skip=0" {
+		t.Fatal(v, f.queries)
+	}
 	f.reset()
+	v = requireCode(t, h, 0, "vaulta", "assets", "list", "--global", "--agent")
+	if v["meta"].(map[string]any)["scope"] != "global" || f.queries[0] != "limit=100&project_id=%2A&skip=0" {
+		t.Fatal(v, f.queries)
+	}
+	f.reset()
+	h.env["TESSERA_PROJECT"] = vaultaProject
 	requireCode(t, h, 0, "vaulta", "assets", "search", "--labels", `{"type":"id"}`, "--skip", "5", "--agent")
-	if f.bodies[0] != `{"query":{"labels":{"type":"id"}}}` || f.queries[0] != "limit=100&skip=5" {
+	if f.bodies[0] != `{"query":{"labels":{"type":"id"}}}` || f.queries[0] != "limit=100&project_id="+vaultaProject+"&skip=5" {
 		t.Fatal(f.bodies, f.queries)
 	}
+	delete(h.env, "TESSERA_PROJECT")
 	v = requireCode(t, h, 0, "vaulta", "assets", "show", strings.ToUpper(assetID), "--agent")
 	noLeak(t, v, "Private Person")
 	results := v["meta"].(map[string]any)["results"].(map[string]any)
@@ -299,7 +309,12 @@ func TestVaultaValidatesBeforeRequests(t *testing.T) {
 		up("--project", vaultaProject, "--content-type", "pdf"),
 		{"vaulta", "assets", "from-url", "file:///etc/passwd", "--project", vaultaProject},
 		{"vaulta", "assets", "list", "--limit", "1001"},
-		{"vaulta", "assets", "search", "--labels", "{}"},
+		{"vaulta", "assets", "search", "--project", vaultaProject, "--labels", "{}"},
+		{"vaulta", "assets", "search", "--labels", `{"k":"v"}`},
+		{"vaulta", "assets", "list"},
+		{"vaulta", "assets", "list", "--project", "*"},
+		{"vaulta", "assets", "list", "--project", ""},
+		{"vaulta", "assets", "list", "--project", vaultaProject, "--global"},
 		{"vaulta", "assets", "show", "id.jpg"},
 		{"vaulta", "assets", "delete", assetID},
 		{"vaulta", "analysis-configs", "delete", otherCfgID},
@@ -387,7 +402,11 @@ func TestVaultaUploadFailuresAreNotRetried(t *testing.T) {
 		return false
 	}
 	v := requireCode(t, h, 7, "vaulta", "assets", "upload", file, "--project", vaultaProject, "--labels", `{"k":"v"}`, "--agent")
-	if _, meta := errMeta(t, v); meta["outcome"] != "uncertain" || fmt.Sprint(meta["reconciliation_command"]) != `[tessera vaulta assets search --labels {"k":"v"} --limit 1000 --agent --profile fixture]` {
+	if _, meta := errMeta(t, v); meta["outcome"] != "uncertain" || fmt.Sprint(meta["reconciliation_command"]) != `[tessera vaulta assets search --labels {"k":"v"} --project `+vaultaProject+` --limit 1000 --agent --profile fixture]` {
+		t.Fatal(v)
+	}
+	v = requireCode(t, h, 7, "vaulta", "assets", "upload", file, "--global", "--agent")
+	if _, meta := errMeta(t, v); fmt.Sprint(meta["reconciliation_command"]) != `[tessera vaulta assets list --global --limit 1000 --agent --profile fixture]` {
 		t.Fatal(v)
 	}
 	status = 403
@@ -395,7 +414,7 @@ func TestVaultaUploadFailuresAreNotRetried(t *testing.T) {
 	if _, meta := errMeta(t, v); meta["outcome"] != "rejected" {
 		t.Fatal(v)
 	}
-	if f.seen() != "POST /assets, POST /assets" {
+	if f.seen() != "POST /assets, POST /assets, POST /assets" {
 		t.Fatal(f.seen())
 	}
 	// The service acknowledges the upload but stores something else.

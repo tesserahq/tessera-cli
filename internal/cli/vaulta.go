@@ -16,7 +16,8 @@ import (
 
 const (
 	vaultaGlobal = "Global Vaulta configuration: authorization uses the '*' domain; --project is not accepted and no project isolation is implied."
-	vaultaAssets = "Vaulta asset reads are not project-isolated: they cover every asset in the deployment, and responses do not include an asset's project or visibility."
+	vaultaAssets = "Reading one asset by ID is not project-isolated, and responses do not include an asset's project or visibility."
+	vaultaLists  = "Lists one project's assets and needs vaulta.asset read there. The project comes from --project or default_project; without either, --global must be passed. --global returns only assets stored without a project, not every asset, and needs a global grant. Responses do not include an asset's project or visibility. Vaulta releases that predate project filtering ignore the project and return every asset."
 	vaultaWrites = " Failures carry error.meta.outcome: rejected (4xx; nothing changed), uncertain (timeout/5xx; not retried), or saved_unverified (exit 8). Run error.meta.reconciliation_command before any retry."
 )
 
@@ -143,8 +144,9 @@ func (a *app) vaultaAssetCommands() *cobra.Command {
 
 	window := func(use, short, example string, search bool) *cobra.Command {
 		var w vaulta.Window
-		var labels string
-		c := command(use, short, "global", "read-only", example, cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
+		var project, labels string
+		var global bool
+		c := command(use, short, "project", "read-only", example, cobra.NoArgs, func(cmd *cobra.Command, _ []string) error {
 			if err := w.Validate(); err != nil {
 				return err
 			}
@@ -158,6 +160,10 @@ func (a *app) vaultaAssetCommands() *cobra.Command {
 					return output.Fail(1, "validation", "Search needs at least one label.", `Example: --labels '{"type":"contract"}'`)
 				}
 			}
+			scope, scopeMeta, err := a.vaultaProject(cmd, &project, global)
+			if err != nil {
+				return err
+			}
 			client, p, err := a.vaultaClient(cmd.Context())
 			if err != nil {
 				return err
@@ -165,26 +171,28 @@ func (a *app) vaultaAssetCommands() *cobra.Command {
 			var items []json.RawMessage
 			var meta map[string]any
 			if search {
-				items, meta, err = client.SearchAssets(cmd.Context(), match, w)
+				items, meta, err = client.SearchAssets(cmd.Context(), project, match, w)
 			} else {
-				items, meta, err = client.Assets(cmd.Context(), w)
+				items, meta, err = client.Assets(cmd.Context(), project, w)
 			}
 			if err != nil {
 				return err
 			}
-			return a.success(filter(items, a.fields), "vaulta", p.Name, "global", map[string]any{"pagination": meta})
+			return a.success(filter(items, a.fields), "vaulta", p.Name, scope, map[string]any{"pagination": meta, "scope_resolution": scopeMeta})
 		})
+		c.Flags().StringVar(&project, "project", "", "Project UUID (defaults to the profile's default_project)")
+		c.Flags().BoolVar(&global, "global", false, "Only assets stored without a project (requires a global grant)")
 		c.Flags().IntVar(&w.Skip, "skip", 0, "Records to skip (>= 0)")
 		c.Flags().IntVar(&w.Limit, "limit", 100, "Maximum records to return (1..1000)")
 		if search {
 			c.Flags().StringVar(&labels, "labels", "", "Required JSON object; assets must match every label")
 		}
 		c.Annotations["fields"] = vaulta.AssetFields
-		c.Long = vaultaAssets + " Vaulta returns no total and no defined order, so paging with --skip can repeat or miss records; only meta.pagination.complete:true proves a full result."
+		c.Long = vaultaLists + " Vaulta returns no total and no defined order, so paging with --skip can repeat or miss records; only meta.pagination.complete:true proves a full result."
 		return c
 	}
-	g.AddCommand(window("list", "List assets across the deployment", "tessera vaulta assets list --limit 100 --agent", false))
-	g.AddCommand(window("search", "Find assets that match every given label", `tessera vaulta assets search --labels '{"type":"contract"}' --agent`, true))
+	g.AddCommand(window("list", "List one project's assets", "tessera vaulta assets list --project <project-uuid> --limit 100 --agent", false))
+	g.AddCommand(window("search", "Find a project's assets that match every given label", `tessera vaulta assets search --project <project-uuid> --labels '{"type":"contract"}' --agent`, true))
 
 	var results bool
 	show := command("show <asset-id>", "Show one asset's metadata and processing state", "global", "read-only",
@@ -238,7 +246,7 @@ func (v *vaultaPlacement) flags(c *cobra.Command) {
 	f.StringVar(&v.labels, "labels", "", "JSON object of labels")
 }
 
-// resolve fills the placement; a missing project never becomes global implicitly.
+// resolve fills the placement.
 func (v *vaultaPlacement) resolve(a *app, c *cobra.Command) (string, map[string]any, error) {
 	if c.Flags().Changed("name") {
 		v.p.Name = &v.name
@@ -250,12 +258,17 @@ func (v *vaultaPlacement) resolve(a *app, c *cobra.Command) (string, map[string]
 		}
 		v.p.Labels = labels
 	}
+	return a.vaultaProject(c, &v.p.Project, v.global)
+}
+
+// vaultaProject resolves the project scope; a missing project never becomes global implicitly.
+func (a *app) vaultaProject(c *cobra.Command, project *string, global bool) (string, map[string]any, error) {
 	explicit := c.Flags().Changed("project")
-	if explicit && v.global {
+	if explicit && global {
 		return "", nil, output.Fail(1, "validation", "Use --project or --global, not both.", "")
 	}
-	if v.global {
-		v.p.Project = "*"
+	if global {
+		*project = "*"
 		return "global", map[string]any{"project": nil, "source": "global_flag"}, nil
 	}
 	source := "explicit"
@@ -267,15 +280,15 @@ func (v *vaultaPlacement) resolve(a *app, c *cobra.Command) (string, map[string]
 		if p.DefaultProject == "" {
 			return "", nil, output.Fail(1, "validation", "A project is required.", "Pass --project <uuid>, configure default_project, or pass --global explicitly.")
 		}
-		v.p.Project = p.DefaultProject
+		*project = p.DefaultProject
 		source = "default_project"
 	}
 	// "*" is only reachable through --global.
-	if vaulta.ValidateID(v.p.Project) != nil {
-		return "", nil, output.Fail(1, "validation", "The project must be a UUID.", "Use --global for an asset without a project.")
+	if vaulta.ValidateID(*project) != nil {
+		return "", nil, output.Fail(1, "validation", "The project must be a UUID.", "Use --global for assets without a project.")
 	}
-	v.p.Project = strings.ToLower(v.p.Project)
-	return "project", map[string]any{"project": v.p.Project, "source": source}, nil
+	*project = strings.ToLower(*project)
+	return "project", map[string]any{"project": *project, "source": source}, nil
 }
 
 const vaultaPlacementHelp = " The project comes from --project or default_project; without either, --global must be passed. Assets are private unless --visibility shareable is passed. Vaulta never returns the stored project or visibility, so both are listed in write.unverified_fields."
