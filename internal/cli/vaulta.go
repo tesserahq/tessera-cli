@@ -33,31 +33,8 @@ func (a *app) vaultaClient(ctx context.Context) (vaulta.Client, config.Resolved,
 	return vaulta.Client{HTTP: transport.Client(a.o.HTTP, a.timeout), BaseURL: p.Endpoint(), Token: token}, p, nil
 }
 
-// vaultaWrite reports a write and pins its reconciliation command to the profile that performed it.
 func (a *app) vaultaWrite(r vaulta.Result, err error, p config.Resolved, scope string, scopeMeta map[string]any) error {
-	pin := func(old map[string]any) map[string]any {
-		meta := map[string]any{}
-		for k, v := range old {
-			meta[k] = v
-		}
-		if command, ok := meta["reconciliation_command"].([]string); ok {
-			meta["reconciliation_command"] = append(append([]string{}, command...), "--profile", p.Name)
-		}
-		if scopeMeta != nil {
-			meta["scope_resolution"] = scopeMeta
-		}
-		return meta
-	}
-	if err == nil {
-		return a.success(r.Data, "vaulta", p.Name, scope, map[string]any{"write": pin(r.Meta)})
-	}
-	e := *output.AsError(err)
-	if old, ok := e.Meta.(map[string]any); ok && len(old) > 0 {
-		meta := pin(old)
-		meta["profile"], meta["service"] = p.Name, "vaulta"
-		e.Meta = meta
-	}
-	return &e
+	return a.reportWrite("vaulta", r.Data, r.Meta, err, p, scope, scopeMeta)
 }
 
 func (a *app) vaultaCommands() *cobra.Command {
@@ -261,34 +238,8 @@ func (v *vaultaPlacement) resolve(a *app, c *cobra.Command) (string, map[string]
 	return a.vaultaProject(c, &v.p.Project, v.global)
 }
 
-// vaultaProject resolves the project scope; a missing project never becomes global implicitly.
 func (a *app) vaultaProject(c *cobra.Command, project *string, global bool) (string, map[string]any, error) {
-	explicit := c.Flags().Changed("project")
-	if explicit && global {
-		return "", nil, output.Fail(1, "validation", "Use --project or --global, not both.", "")
-	}
-	if global {
-		*project = "*"
-		return "global", map[string]any{"project": nil, "source": "global_flag"}, nil
-	}
-	source := "explicit"
-	if !explicit {
-		p, err := a.resolveService("vaulta")
-		if err != nil {
-			return "", nil, err
-		}
-		if p.DefaultProject == "" {
-			return "", nil, output.Fail(1, "validation", "A project is required.", "Pass --project <uuid>, configure default_project, or pass --global explicitly.")
-		}
-		*project = p.DefaultProject
-		source = "default_project"
-	}
-	// "*" is only reachable through --global.
-	if vaulta.ValidateID(*project) != nil {
-		return "", nil, output.Fail(1, "validation", "The project must be a UUID.", "Use --global for assets without a project.")
-	}
-	*project = strings.ToLower(*project)
-	return "project", map[string]any{"project": *project, "source": source}, nil
+	return a.projectScope(c, "vaulta", project, global, "Use --global for assets without a project.")
 }
 
 const vaultaPlacementHelp = " The project comes from --project or default_project; without either, --global must be passed. Assets are private unless --visibility shareable is passed. Vaulta never returns the stored project or visibility, so both are listed in write.unverified_fields."

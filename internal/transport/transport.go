@@ -25,9 +25,15 @@ func Client(base *http.Client, timeout time.Duration) *http.Client {
 	return &c
 }
 func Do(ctx context.Context, c *http.Client, method, endpoint, token, contentType string, body io.Reader, target any) error {
+	_, err := DoHeader(ctx, c, method, endpoint, token, contentType, body, target)
+	return err
+}
+
+// DoHeader is Do for contracts that return part of a successful result in response headers.
+func DoHeader(ctx context.Context, c *http.Client, method, endpoint, token, contentType string, body io.Reader, target any) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return output.Fail(1, "validation", "Invalid request destination.", "")
+		return nil, output.Fail(1, "validation", "Invalid request destination.", "")
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -38,12 +44,12 @@ func Do(ctx context.Context, c *http.Client, method, endpoint, token, contentTyp
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return output.Fail(6, "transport", "Request failed or timed out.", "Check connectivity and configuration; this command did not retry the request.")
+		return nil, output.Fail(6, "transport", "Request failed or timed out.", "Check connectivity and configuration; this command did not retry the request.")
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	if err != nil {
-		return output.Fail(6, "transport", "Could not read the response.", "")
+		return nil, output.Fail(6, "transport", "Could not read the response.", "")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		code, category := 7, "api"
@@ -98,18 +104,18 @@ func Do(ctx context.Context, c *http.Client, method, endpoint, token, contentTyp
 			}
 			e.Details = details
 		}
-		return e
+		return nil, e
 	}
 	if len(raw) > MaxBody {
-		return output.Fail(7, "api", "Response exceeds the size limit.", "")
+		return nil, output.Fail(7, "api", "Response exceeds the size limit.", "")
 	}
 	if target == nil {
-		return nil
+		return resp.Header, nil
 	}
 	if json.Unmarshal(raw, target) != nil {
-		return output.Fail(7, "api", "Service returned invalid JSON.", "Check the configured endpoint and deployed API version.")
+		return nil, output.Fail(7, "api", "Service returned invalid JSON.", "Check the configured endpoint and deployed API version.")
 	}
-	return nil
+	return resp.Header, nil
 }
 func safeHeader(s string) string {
 	if len(s) > 100 {
