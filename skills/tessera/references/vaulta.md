@@ -1,4 +1,4 @@
-# Vaulta management — skill contract 0.16.0
+# Vaulta management — skill contract 0.17.0
 
 Use installed machine help to confirm availability: `tessera vaulta --help --agent`. Vaulta stores files (assets) with metadata, an access class, and optional background extraction and summarization. Do not build HTTP fallbacks for operations the CLI does not expose; downloading file content and changing HTTP clients are not available.
 
