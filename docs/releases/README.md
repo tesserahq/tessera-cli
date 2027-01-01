@@ -6,7 +6,7 @@ The initial `v0.1.0-beta.1` is an installable preview of issue #3, bringing forw
 
 ## Release procedure
 
-1. Run `go vet ./...` and `go test -race ./...` with the Go version in `go.mod`. CI does this on macOS and Linux, builds a native archive, verifies its checksum, and tests the extracted executable against local fixtures. No keyring or live service credentials are used.
+1. Run `go vet ./...` and `go test -race ./...` with the Go version in `go.mod`. CI does this on Linux for pull requests and on both macOS and Linux for `main`, so wait for the `main` run to pass before tagging. It also builds a native archive, verifies its checksum, and tests the extracted executable against local fixtures. No keyring or live service credentials are used.
 2. Add release notes at `docs/releases/v<VERSION>.md`, documenting the actual supported features and prerequisites. Commit all intended source changes and push them. Check that CI passes for that commit.
 3. Create and push a SemVer tag for that exact commit, for example:
 
